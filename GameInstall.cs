@@ -47,15 +47,23 @@ namespace ZoneLauncher
             return s.Length > 24 ? s.Substring(0, 24) : s;
         }
 
-        /// <summary>Writes the co-op player name into appdata\user.ltx, the game's own settings file.</summary>
-        public void SetPlayerName(string name)
+        /// <summary>Writes co-op settings into appdata\user.ltx, the game's own settings file:
+        /// the player name, whether a loaded game opens a session, and whether that session is an online
+        /// (server-list, no ports needed) one or a direct-IP one on port 27015.</summary>
+        public void WriteCoopSettings(string name, bool host, bool online)
         {
             Directory.CreateDirectory(AppData);
             string path = Path.Combine(AppData, "user.ltx");
+            var values = new System.Collections.Generic.Dictionary<string, string>
+            {
+                ["xrr_player_name"] = name,
+                ["xrr_host_session"] = host ? "on" : "off",
+                ["xrr_host_steam"] = online ? "on" : "off",   // in this build "steam" = the lobby's P2P session
+            };
             // user.ltx is in the system ANSI code page; read and write it the same way.
             var lines = File.Exists(path) ? File.ReadAllLines(path, Encoding.Default).ToList() : new System.Collections.Generic.List<string>();
-            lines.RemoveAll(l => l.StartsWith("xrr_player_name ", StringComparison.Ordinal));
-            lines.Add("xrr_player_name " + name);
+            lines.RemoveAll(l => values.Keys.Any(k => l.StartsWith(k + " ", StringComparison.Ordinal)));
+            lines.AddRange(values.Select(kv => kv.Key + " " + kv.Value));
             File.WriteAllLines(path, lines, Encoding.Default);
         }
 
@@ -72,9 +80,11 @@ namespace ZoneLauncher
             return ip + ":" + port;
         }
 
-        public Process Launch(string joinAddress)
+        /// <summary>Starts the game; joinTarget is a host's player id from the server list, or an IP:port.</summary>
+        public Process Launch(string joinTarget, string lobbyUrl)
         {
-            string args = joinAddress != null ? "-xrr_join " + joinAddress : "";
+            string args = "-xrr_lobby " + Lobby.GameUrl(lobbyUrl);
+            if (joinTarget != null) args += " -xrr_join " + joinTarget;
             return Process.Start(new ProcessStartInfo(Exe, args) { WorkingDirectory = Bin, UseShellExecute = false });
         }
     }

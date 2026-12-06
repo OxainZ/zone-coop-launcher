@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -14,56 +16,88 @@ namespace ZoneLauncher
         readonly TextBox playerName = new TextBox { Dock = DockStyle.Fill, MaxLength = 24 };
         readonly Label status = new Label { AutoSize = true, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
         readonly Button update = new Button { Text = "Install / Update co-op", AutoSize = true };
-        readonly TextBox server = new TextBox { Dock = DockStyle.Fill };
+
+        readonly ListView servers = new ListView
+        {
+            Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false,
+            HideSelection = false, HeaderStyle = ColumnHeaderStyle.Nonclickable,
+        };
+        readonly Label listStatus = new Label { AutoSize = true, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = SystemColors.GrayText };
+        readonly Button refresh = new Button { Text = "Refresh", AutoSize = true };
         readonly Button join = new Button { Text = "Join", AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont, FontStyle.Bold) };
+
+        readonly CheckBox hostOnList = new CheckBox { Text = "Online: list my game for friends (untick to host by direct IP)", AutoSize = true, Dock = DockStyle.Fill };
         readonly Button play = new Button { Text = "Play / Host", AutoSize = true };
+        readonly TextBox server = new TextBox { Dock = DockStyle.Fill };
+        readonly Button joinIp = new Button { Text = "Join IP", AutoSize = true };
         readonly TextBox log = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical };
+        readonly Timer autoRefresh = new Timer { Interval = 10000 };
 
         ReleaseInfo latest;
-        bool busy;
+        bool busy, listing;
 
         public MainForm()
         {
             Text = "Zone Co-op Launcher (Anomaly 1.5.3)";
-            ClientSize = new Size(640, 420);
-            MinimumSize = new Size(560, 380);
+            ClientSize = new Size(680, 560);
+            MinimumSize = new Size(600, 480);
             Font = SystemFonts.MessageBoxFont;
+
+            servers.Columns.Add("Server", 260);
+            servers.Columns.Add("Map", 170);
+            servers.Columns.Add("Players", 70);
+            servers.Columns.Add("Build", 110);
 
             var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Padding = new Padding(10) };
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             int row = 0;
-            void Add(string label, Control a, Control b = null)
+            var styles = new List<RowStyle>();
+            void Add(string label, Control a, Control b = null, float percent = 0)
             {
-                grid.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left }, 0, row);
-                grid.Controls.Add(a, 1, row);
+                if (label != null) grid.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left }, 0, row);
+                grid.Controls.Add(a, label == null ? 0 : 1, row);
+                if (label == null) grid.SetColumnSpan(a, b == null ? 3 : 2);
                 if (b != null) grid.Controls.Add(b, 2, row);
+                styles.Add(percent > 0 ? new RowStyle(SizeType.Percent, percent) : new RowStyle(SizeType.AutoSize));
                 row++;
             }
             Add("Anomaly 1.5.3 folder", gameDir, browse);
             Add("Your player name", playerName);
             Add("Co-op build", status, update);
-            Add("Server address", server, join);
-            Add("", new Label { Text = "IP or IP:port given by the host (default port 27015)", AutoSize = true, ForeColor = SystemColors.GrayText }, play);
-            grid.Controls.Add(log, 0, row);
-            grid.SetColumnSpan(log, 3);
-            grid.RowStyles.Clear();
-            for (int i = 0; i < row; i++) grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            Add(null, new Label { Text = "Online games", AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont, FontStyle.Bold) });
+            Add(null, servers, null, 65);
+            Add(null, listStatus, Buttons(refresh, join));
+            Add(null, hostOnList, play);
+            Add("Direct IP (optional)", server, joinIp);
+            Add(null, log, null, 35);
+            foreach (var s in styles) grid.RowStyles.Add(s);
             Controls.Add(grid);
 
             gameDir.Text = settings.GameDir;
             playerName.Text = settings.PlayerName;
             server.Text = settings.LastServer;
+            hostOnList.Checked = settings.HostOnList;
 
             browse.Click += (s, e) => BrowseForGame();
             gameDir.Leave += (s, e) => { settings.GameDir = gameDir.Text.Trim(); settings.Save(); Refresh_(); };
             update.Click += async (s, e) => await InstallLatest();
-            join.Click += (s, e) => Launch(true);
-            play.Click += (s, e) => Launch(false);
-            AcceptButton = join;
-            Shown += async (s, e) => { Refresh_(); await CheckForUpdate(); };
+            refresh.Click += async (s, e) => await RefreshServers();
+            join.Click += (s, e) => JoinSelected();
+            servers.DoubleClick += (s, e) => JoinSelected();
+            servers.SelectedIndexChanged += (s, e) => Refresh_();
+            joinIp.Click += (s, e) => JoinIp();
+            play.Click += (s, e) => Launch(null);
+            autoRefresh.Tick += async (s, e) => { if (ContainsFocus) await RefreshServers(); };
+            Shown += async (s, e) => { Refresh_(); autoRefresh.Start(); await Task.WhenAll(CheckForUpdate(), RefreshServers()); };
+        }
+
+        static FlowLayoutPanel Buttons(params Control[] controls)
+        {
+            var panel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+            panel.Controls.AddRange(controls);
+            return panel;
         }
 
         GameInstall Game => new GameInstall(gameDir.Text.Trim());
@@ -80,7 +114,38 @@ namespace ZoneLauncher
             else status.Text = $"{installed} installed";
             bool ready = problem == null && game.CoopInstalled;
             update.Enabled = !busy && problem == null;
-            join.Enabled = play.Enabled = !busy && ready;
+            play.Enabled = joinIp.Enabled = !busy && ready;
+            join.Enabled = !busy && ready && servers.SelectedItems.Count == 1;
+        }
+
+        async Task RefreshServers()
+        {
+            if (listing) return;
+            listing = true;
+            refresh.Enabled = false;
+            try
+            {
+                var list = await Lobby.GetServers(settings.LobbyUrl);
+                string selected = servers.SelectedItems.Count == 1 ? ((ServerEntry)servers.SelectedItems[0].Tag).Id : null;
+                string mine = Game.InstalledVersion();
+                servers.BeginUpdate();
+                servers.Items.Clear();
+                foreach (var entry in list)
+                {
+                    var item = new ListViewItem(new[] { entry.Name, entry.Map, $"{entry.Players}/{entry.Max}", entry.Build }) { Tag = entry };
+                    if (mine.Length > 0 && entry.Build != mine) item.ForeColor = SystemColors.GrayText;
+                    servers.Items.Add(item);
+                    if (entry.Id == selected) item.Selected = true;
+                }
+                servers.EndUpdate();
+                listStatus.Text = list.Count == 0
+                    ? "No games online right now. Your friend's game shows here once they load a save with hosting on."
+                    : $"{list.Count} online - updated {DateTime.Now:HH:mm:ss}";
+            }
+            catch (Exception ex) { listStatus.Text = "Server list unavailable: " + ex.Message; }
+            listing = false;
+            refresh.Enabled = true;
+            Refresh_();
         }
 
         void BrowseForGame()
@@ -124,7 +189,40 @@ namespace ZoneLauncher
             busy = false; Refresh_();
         }
 
-        void Launch(bool joining)
+        void JoinSelected()
+        {
+            if (servers.SelectedItems.Count != 1) return;
+            var entry = (ServerEntry)servers.SelectedItems[0].Tag;
+            string mine = Game.InstalledVersion();
+            if (entry.Build != mine)
+            {
+                MessageBox.Show(this, $"{entry.Name} runs co-op build {entry.Build}, you have {(mine.Length > 0 ? mine : "none")}. " +
+                    "Everyone in a session needs the same build: update with \"Install / Update co-op\", or ask the host to.", "Different build");
+                return;
+            }
+            if (entry.Players >= entry.Max)
+            {
+                MessageBox.Show(this, $"{entry.Name} is full ({entry.Players}/{entry.Max}).", "Server full");
+                return;
+            }
+            Launch(entry.Id, entry.Name);
+        }
+
+        void JoinIp()
+        {
+            string address = GameInstall.NormaliseAddress(server.Text);
+            if (address == null)
+            {
+                MessageBox.Show(this, "Enter the host's IPv4 address, for example 26.12.34.56 or 26.12.34.56:27015. " +
+                    "(The host must have the Online box unticked.)", "Server address");
+                server.Focus();
+                return;
+            }
+            server.Text = address;
+            Launch(address, address);
+        }
+
+        void Launch(string joinTarget, string joinLabel = null)
         {
             var game = Game;
             string name = GameInstall.CleanName(playerName.Text);
@@ -136,19 +234,6 @@ namespace ZoneLauncher
             }
             playerName.Text = name;
 
-            string address = null;
-            if (joining)
-            {
-                address = GameInstall.NormaliseAddress(server.Text);
-                if (address == null)
-                {
-                    MessageBox.Show(this, "Enter the host's IPv4 address, for example 26.12.34.56 or 26.12.34.56:27015.", "Server address");
-                    server.Focus();
-                    return;
-                }
-                server.Text = address;
-            }
-
             if (latest != null && latest.Tag != game.InstalledVersion())
             {
                 var answer = MessageBox.Show(this,
@@ -158,15 +243,20 @@ namespace ZoneLauncher
                 if (answer == DialogResult.Yes) { _ = InstallLatest(); return; }
             }
 
+            // Play hosts (online or by IP) once a save loads; a joining game must not open a session of its own.
+            bool host = joinTarget == null;
             settings.PlayerName = name;
             settings.LastServer = server.Text.Trim();
             settings.GameDir = gameDir.Text.Trim();
+            settings.HostOnList = hostOnList.Checked;
             settings.Save();
             try
             {
-                game.SetPlayerName(name);
-                game.Launch(address);
-                Log(joining ? $"Starting the game and joining {address} as {name} ..." : $"Starting the game as {name} ...");
+                game.WriteCoopSettings(name, host, hostOnList.Checked);
+                game.Launch(joinTarget, settings.LobbyUrl);
+                if (joinTarget != null) Log($"Starting the game and joining {joinLabel} as {name} ...");
+                else if (hostOnList.Checked) Log($"Starting the game as {name}. Load a save or start a new game: it then shows on the server list for your friends.");
+                else Log($"Starting the game as {name}, hosting by direct IP on port {GameInstall.DefaultPort}.");
             }
             catch (Exception ex) { Log("Could not start the game: " + ex.Message); }
         }

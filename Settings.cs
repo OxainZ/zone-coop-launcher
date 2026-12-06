@@ -10,11 +10,15 @@ namespace ZoneLauncher
     {
         // Where co-op builds are published: a GitHub "owner/repo" whose latest release carries the zip.
         public const string DefaultReleaseRepo = "OxainZ/xray-monolith-xrRazom";
+        // The zone lobby (lobby/ in this repo): server list and connection introductions.
+        public const string DefaultLobbyUrl = "https://zone-lobby.oxainz.workers.dev";
 
         public string GameDir = "";
         public string PlayerName = "";
         public string LastServer = "";
         public string ReleaseRepo = DefaultReleaseRepo;
+        public string LobbyUrl = DefaultLobbyUrl;
+        public bool HostOnList = true;
 
         static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZoneCoopLauncher");
         static string FilePath => Path.Combine(Dir, "settings.ini");
@@ -34,6 +38,8 @@ namespace ZoneLauncher
                     case "PlayerName": s.PlayerName = value; break;
                     case "LastServer": s.LastServer = value; break;
                     case "ReleaseRepo": if (value.Length > 0) s.ReleaseRepo = value; break;
+                    case "LobbyUrl": if (value.Length > 0) s.LobbyUrl = value; break;
+                    case "HostOnList": s.HostOnList = value != "0"; break;
                 }
             }
             return s;
@@ -48,6 +54,8 @@ namespace ZoneLauncher
                 "PlayerName=" + PlayerName,
                 "LastServer=" + LastServer,
                 "ReleaseRepo=" + ReleaseRepo,
+                "LobbyUrl=" + LobbyUrl,
+                "HostOnList=" + (HostOnList ? "1" : "0"),
             };
             File.WriteAllLines(FilePath, lines, Encoding.UTF8);
         }
