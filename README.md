@@ -13,25 +13,24 @@ Unofficial fan tool. Not affiliated with GSC Game World or the Anomaly team.
 5. **Hosting:** leave **Online** ticked, click **Play / Host**, then load a save or start a new game. Your game appears on your friends' server list about 10 seconds later.
    **Joining:** pick the game under **Online games** and click **Join** (or double-click it).
 
-No IP addresses and no port forwarding: the two games find each other through a small lobby service and then connect directly.
+No IP addresses, port forwarding or VPN: the games find each other through a small lobby service.
 
 Everyone in a session needs the same co-op build; the launcher tells you when an update is out, and greys out games running another build.
 
-### If a game will not connect
+### How the connection is made
 
-The direct connection is punched through both routers. That works on most home connections but not all (for example, some mobile or "carrier-grade" NAT connections). The fallback is the old way:
+The games first try to connect directly, through both routers. Where that is impossible (strict or carrier-grade NAT, mobile hotspots, networks that block game traffic) they connect through Cloudflare's relay instead, over UDP, TCP or TLS on port 443. This happens automatically. Each player's log (`appdata\logs\xray_<name>.log`) says which was used: `route=direct` or `route=relay`.
 
-- the host unticks **Online** before **Play / Host**, which hosts by direct IP on UDP port 27015;
-- the joiner types the host's address under **Direct IP** and clicks **Join IP**, using a virtual LAN app (Radmin VPN or Tailscale) or a forwarded UDP 27015 on the host's router.
+**Direct IP** is still there for LAN games: the host unticks **Online** before **Play / Host** (UDP port 27015), and the joiner types the address and clicks **Join IP**.
 
-Windows asks the host to allow the game through the firewall the first time; allow it.
+Windows may ask to allow the game through the firewall the first time; allow it.
 
 ## Where things go
 
 - Co-op builds come from https://github.com/OxainZ/xray-monolith-xrRazom/releases (checksum verified).
 - The first install copies your original game exes to `bin\_stock_backup`; copy them back to undo.
 - Launcher settings: `%AppData%\ZoneCoopLauncher\settings.ini` (`LobbyUrl` points at another lobby).
-- The lobby service is in [`lobby/`](lobby/) (a Cloudflare Worker). It only keeps the list of open games and passes the short connection-setup messages between two games; game traffic never goes through it. Like any server it sees your IP address; it also sees each game's random player id, name, map and player count, and the connection-setup messages it passes on carry the network addresses the two games use to reach each other. Nothing is stored: a game drops off the list when it closes.
+- The lobby service is in [`lobby/`](lobby/) (a Cloudflare Worker). It only keeps the list of open games and passes the short connection-setup messages between two games, and hands each game a 48-hour pass for Cloudflare's relay. Game traffic goes directly between players, or through the relay when no direct path exists; it never goes through the lobby. Like any server it sees your IP address; it also sees each game's random player id, name, map and player count, and the connection-setup messages it passes on carry the network addresses the two games use to reach each other. Nothing is stored: a game drops off the list when it closes.
 
 ## Building
 

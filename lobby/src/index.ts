@@ -4,7 +4,11 @@
 //   - a host announces its session, which then appears in GET /servers;
 //   - two games exchange the small "signal" messages that let them punch a direct
 //     connection through their routers (GameNetworkingSockets ICE). Game traffic
-//     itself never passes through here.
+//     itself never passes through here;
+//   - each game gets short-lived credentials for Cloudflare's TURN relay, which ICE
+//     falls back to when no direct path exists (strict NAT, UDP-blocking networks).
+//     Needs the TURN_KEY_ID / TURN_KEY_SECRET secrets; without them games still
+//     connect directly where they can.
 //
 // One Durable Object holds every socket: a friends-scale lobby, not a global service.
 
@@ -12,7 +16,22 @@ import { DurableObject } from "cloudflare:workers";
 
 export interface Env {
   LOBBY: DurableObjectNamespace<Lobby>;
+  TURN_KEY_ID?: string;
+  TURN_KEY_SECRET?: string;
 }
+
+// Credentials live 48 h (Cloudflare's maximum); games ask again every few hours, and one
+// fetched set is shared for an hour so a burst of connects costs one API call.
+const TURN_TTL_S = 48 * 3600;
+const TURN_SHARE_MS = 3600 * 1000;
+// Relay transports in the order ICE should try them: UDP first, then TCP and TLS on
+// web ports for networks that block UDP.
+const TURN_URLS = [
+  "turn:turn.cloudflare.com:3478?transport=udp",
+  "turn:turn.cloudflare.com:443?transport=udp",
+  "turn:turn.cloudflare.com:80?transport=tcp",
+  "turns:turn.cloudflare.com:443?transport=tcp",
+];
 
 const MAX_MESSAGE = 16 * 1024;     // signals are a few hundred bytes; bound abuse
 const ID_RE = /^[0-9]{1,20}$/;     // the game's u64 player id, as decimal
@@ -42,6 +61,38 @@ function int(n: unknown, lo: number, hi: number): number {
 }
 
 export class Lobby extends DurableObject<Env> {
+  turnCache?: { msg: string; until: number };
+
+  // {"t":"turn","servers":"a,b","user":"u","pass":"p"}: flat strings, so the game's
+  // minimal JSON reader can take them as they are.
+  async turnMessage(): Promise<string | null> {
+    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_SECRET) return null;
+    if (this.turnCache && this.turnCache.until > Date.now()) return this.turnCache.msg;
+    const res = await fetch(
+      `https://rtc.live.cloudflare.com/v1/turn/keys/${this.env.TURN_KEY_ID}/credentials/generate-ice-servers`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${this.env.TURN_KEY_SECRET}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ ttl: TURN_TTL_S }),
+      });
+    if (!res.ok) { console.error("turn credentials", res.status, await res.text()); return null; }
+    const data = await res.json() as { iceServers: { urls: string[]; username?: string; credential?: string }[] };
+    const turn = data.iceServers.find((s) => s.username && s.credential);
+    if (!turn) return null;
+    const user = turn.username!, pass = turn.credential!;
+    const msg = JSON.stringify({ t: "turn", servers: TURN_URLS.join(","),
+      user: TURN_URLS.map(() => user).join(","), pass: TURN_URLS.map(() => pass).join(",") });
+    this.turnCache = { msg, until: Date.now() + TURN_SHARE_MS };
+    return msg;
+  }
+
+  async sendTurn(ws: WebSocket): Promise<void> {
+    try {
+      const msg = await this.turnMessage();
+      if (msg) ws.send(msg);
+    } catch (e) { console.error("turn", String(e)); }
+  }
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     // Keep-alive pings are answered without waking the object.
@@ -63,6 +114,7 @@ export class Lobby extends DurableObject<Env> {
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server, [id]);
     server.serializeAttachment({ id, since: Date.now() } satisfies Attachment);
+    this.ctx.waitUntil(this.sendTurn(server));
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -105,6 +157,10 @@ export class Lobby extends DurableObject<Env> {
           build: clean(msg.build, 40),
         };
         ws.serializeAttachment({ ...me, host, hostSince: me.hostSince ?? Date.now() } satisfies Attachment);
+        return;
+      }
+      case "turn": {
+        await this.sendTurn(ws);   // a long session refreshing its relay credentials
         return;
       }
       case "unhost": {
