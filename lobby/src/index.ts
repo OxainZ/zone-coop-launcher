@@ -18,6 +18,34 @@ export interface Env {
   LOBBY: DurableObjectNamespace<Lobby>;
   TURN_KEY_ID?: string;
   TURN_KEY_SECRET?: string;
+  CF_ACCOUNT_ID?: string;
+  CF_ANALYTICS_TOKEN?: string;   // Account Analytics read: the relay spending cap
+  TURN_CAP_GB?: string;
+}
+
+// The relay spending cap is checked at most this often (analytics lag ~30 s).
+const USAGE_CHECK_MS = 10 * 60 * 1000;
+
+// This month's (UTC) relay egress for the whole account: what Cloudflare bills, and what
+// the 1,000 GB free allowance counts.
+async function relayEgressThisMonth(accountId: string, token: string): Promise<number> {
+  const now = new Date();
+  const from = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}-01`;
+  const to = now.toISOString().slice(0, 10);
+  if (!/^[0-9a-f]{32}$/.test(accountId)) throw new Error("bad CF_ACCOUNT_ID");
+  // Values inlined (all three are checked formats), so no schema type names are needed.
+  const query = `{ viewer { accounts(filter: { accountTag: "${accountId}" }) {
+      callsTurnUsageAdaptiveGroups(limit: 1, filter: { date_geq: "${from}", date_leq: "${to}" }) { sum { egressBytes } }
+    } } }`;
+  const res = await fetch("https://api.cloudflare.com/client/v4/graphql", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token.trim()}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ query }),
+  });
+  const body = await res.json() as any;
+  if (!res.ok || body.errors?.length) throw new Error(`analytics ${res.status}: ${JSON.stringify(body.errors ?? body)}`);
+  const rows = body.data?.viewer?.accounts?.[0]?.callsTurnUsageAdaptiveGroups ?? [];
+  return rows.reduce((n: number, r: any) => n + Number(r.sum?.egressBytes ?? 0), 0);
 }
 
 // Credentials live 48 h (Cloudflare's maximum), and Cloudflare drops a relayed connection
@@ -95,10 +123,31 @@ export class Lobby extends DurableObject<Env> {
   // minimal JSON reader can take them as they are.
   async turnMessage(): Promise<string | null> {
     if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_SECRET) return null;
+    if (!(await this.relayAllowed())) { this.turnCache = undefined; return null; }
     if (this.turnCache && this.turnCache.until > Date.now()) return this.turnCache.msg;
     // Simultaneous connects share one Cloudflare call.
     this.turnPending ??= this.fetchTurn().finally(() => { this.turnPending = undefined; });
     return this.turnPending;
+  }
+
+  usage?: { at: number; gb: number; over: boolean };
+
+  // The spending cap. Passes already handed out stay valid (up to 48 h), so the cap sits
+  // below the 1,000 GB free allowance. If the usage check itself fails (no or expired
+  // token), the relay stays on: the cap is a safeguard, not a switch.
+  async relayAllowed(): Promise<boolean> {
+    const token = this.env.CF_ANALYTICS_TOKEN, account = this.env.CF_ACCOUNT_ID;
+    if (!token || !account) return true;
+    if (this.usage && Date.now() - this.usage.at < USAGE_CHECK_MS) return !this.usage.over;
+    const cap = Number(this.env.TURN_CAP_GB ?? "800");
+    try {
+      const gb = await relayEgressThisMonth(account, token) / 1e9;
+      this.usage = { at: Date.now(), gb, over: Number.isFinite(cap) && gb >= cap };
+    } catch (e) {
+      console.error("relay usage check", String(e));
+      this.usage = { at: Date.now(), gb: NaN, over: false };
+    }
+    return !this.usage.over;
   }
 
   async fetchTurn(): Promise<string | null> {
@@ -138,6 +187,13 @@ export class Lobby extends DurableObject<Env> {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/servers") return Response.json(this.servers(url.searchParams.get("build")));
+    if (url.pathname === "/relay") {
+      // on = relay passes handed out, usage checked; capped = over TURN_CAP_GB this month;
+      // unchecked = no usage token, or the check failed (relay stays on).
+      const allowed = await this.relayAllowed();
+      const checked = !!this.usage && Number.isFinite(this.usage.gb);
+      return Response.json({ relay: !allowed ? "capped" : checked ? "on" : "unchecked" });
+    }
 
     const id = url.searchParams.get("id") ?? "";
     if (!validId(id)) return new Response("bad id", { status: 400 });
@@ -272,6 +328,10 @@ export default {
       headers.set("Access-Control-Allow-Origin", "*");
       headers.set("Cache-Control", "no-store");
       return new Response(res.body, { status: res.status, headers });
+    }
+    if (url.pathname === "/relay" && request.method === "GET") {
+      const res = await lobby.fetch(request);
+      return new Response(res.body, { status: res.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
     }
     if (url.pathname === "/ws") {
       if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected Upgrade: websocket", { status: 426 });
