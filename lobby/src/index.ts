@@ -20,10 +20,13 @@ export interface Env {
   TURN_KEY_SECRET?: string;
 }
 
-// Credentials live 48 h (Cloudflare's maximum); games ask again every few hours, and one
-// fetched set is shared for an hour so a burst of connects costs one API call.
+// Credentials live 48 h (Cloudflare's maximum), and Cloudflare drops a relayed connection
+// soon after the set it started with expires; a running connection cannot switch to a new
+// set. So sets are kept fresh: one fetched set is shared for 10 minutes only (a burst of
+// connects still costs one API call), and games renew theirs every 6 h. A relayed
+// session therefore lasts at least ~42 h.
 const TURN_TTL_S = 48 * 3600;
-const TURN_SHARE_MS = 3600 * 1000;
+const TURN_SHARE_MS = 10 * 60 * 1000;
 // Relay transports in the order ICE should try them: UDP first, then TCP and TLS on
 // web ports for networks that block UDP.
 const TURN_URLS = [
@@ -99,11 +102,13 @@ export class Lobby extends DurableObject<Env> {
   }
 
   async fetchTurn(): Promise<string | null> {
+    // Trimmed: a secret piped in from Windows PowerShell (rotate-turn-key.ps1) ends in CRLF.
+    const keyId = this.env.TURN_KEY_ID!.trim(), keySecret = this.env.TURN_KEY_SECRET!.trim();
     const res = await fetch(
-      `https://rtc.live.cloudflare.com/v1/turn/keys/${this.env.TURN_KEY_ID}/credentials/generate-ice-servers`,
+      `https://rtc.live.cloudflare.com/v1/turn/keys/${keyId}/credentials/generate-ice-servers`,
       {
         method: "POST",
-        headers: { Authorization: `Bearer ${this.env.TURN_KEY_SECRET}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${keySecret}`, "Content-Type": "application/json" },
         body: JSON.stringify({ ttl: TURN_TTL_S }),
       });
     if (!res.ok) { console.error("turn credentials", res.status, await res.text()); return null; }
