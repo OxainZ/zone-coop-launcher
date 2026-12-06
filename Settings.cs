@@ -1,0 +1,55 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+namespace ZoneLauncher
+{
+    /// <summary>The launcher's own settings, kept in %AppData%\ZoneCoopLauncher\settings.ini.</summary>
+    internal sealed class Settings
+    {
+        // Where co-op builds are published: a GitHub "owner/repo" whose latest release carries the zip.
+        public const string DefaultReleaseRepo = "OxainZ/xray-monolith-xrRazom";
+
+        public string GameDir = "";
+        public string PlayerName = "";
+        public string LastServer = "";
+        public string ReleaseRepo = DefaultReleaseRepo;
+
+        static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZoneCoopLauncher");
+        static string FilePath => Path.Combine(Dir, "settings.ini");
+
+        public static Settings Load()
+        {
+            var s = new Settings();
+            if (!File.Exists(FilePath)) return s;
+            foreach (var line in File.ReadAllLines(FilePath, Encoding.UTF8))
+            {
+                int eq = line.IndexOf('=');
+                if (eq <= 0) continue;
+                string key = line.Substring(0, eq).Trim(), value = line.Substring(eq + 1).Trim();
+                switch (key)
+                {
+                    case "GameDir": s.GameDir = value; break;
+                    case "PlayerName": s.PlayerName = value; break;
+                    case "LastServer": s.LastServer = value; break;
+                    case "ReleaseRepo": if (value.Length > 0) s.ReleaseRepo = value; break;
+                }
+            }
+            return s;
+        }
+
+        public void Save()
+        {
+            Directory.CreateDirectory(Dir);
+            var lines = new List<string>
+            {
+                "GameDir=" + GameDir,
+                "PlayerName=" + PlayerName,
+                "LastServer=" + LastServer,
+                "ReleaseRepo=" + ReleaseRepo,
+            };
+            File.WriteAllLines(FilePath, lines, Encoding.UTF8);
+        }
+    }
+}

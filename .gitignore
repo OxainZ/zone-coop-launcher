@@ -1,0 +1,5 @@
+bin/
+obj/
+.vs/
+*.user
+install_log.txt
