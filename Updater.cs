@@ -26,9 +26,8 @@ namespace ZoneLauncher
 
         static HttpClient CreateClient()
         {
-            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             var c = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-            c.DefaultRequestHeaders.UserAgent.ParseAdd("ZoneCoopLauncher/0.1");
+            c.DefaultRequestHeaders.UserAgent.ParseAdd("ZoneCoopLauncher");
             return c;
         }
 
@@ -54,6 +53,10 @@ namespace ZoneLauncher
 
         public static async Task Install(GameInstall game, ReleaseInfo rel, IProgress<string> log)
         {
+            if (game.IsRunning())
+                throw new InvalidOperationException("Anomaly is running. Close the game first, then install.");
+            if (rel.ShaUrl == null)
+                throw new InvalidOperationException($"Release {rel.Tag} has no checksum file; not installing it.");
             string tmp = Path.Combine(Path.GetTempPath(), "ZoneCoopLauncher");
             Directory.CreateDirectory(tmp);
             string zipPath = Path.Combine(tmp, rel.ZipName);
@@ -67,17 +70,17 @@ namespace ZoneLauncher
                     await src.CopyToAsync(dst);
             }
 
-            if (rel.ShaUrl != null)
-            {
-                string expected = (await Http.GetStringAsync(rel.ShaUrl)).Trim().Split(' ', '\t')[0].ToLowerInvariant();
-                string actual;
-                using (var sha = SHA256.Create())
-                using (var f = File.OpenRead(zipPath))
-                    actual = BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
-                if (actual != expected) throw new InvalidOperationException("Download is corrupted (checksum mismatch). Try again.");
-                log.Report("Checksum OK.");
-            }
+            string expected = (await Http.GetStringAsync(rel.ShaUrl)).Trim().Split(' ', '\t')[0].ToLowerInvariant();
+            string actual;
+            using (var sha = SHA256.Create())
+            using (var f = File.OpenRead(zipPath))
+                actual = BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
+            if (actual != expected) throw new InvalidOperationException("Download is corrupted (checksum mismatch). Try again.");
+            log.Report("Checksum OK.");
 
+            // Until the new build is fully in place the folder holds a mix of builds: drop the
+            // version mark so the launcher won't start the game on it.
+            if (File.Exists(game.VersionFile)) File.Delete(game.VersionFile);
             await Task.Run(() => Extract(game, zipPath, log));
             File.WriteAllText(game.VersionFile, rel.Tag);
             File.Delete(zipPath);
@@ -91,48 +94,72 @@ namespace ZoneLauncher
             string root = Path.GetFullPath(game.Root).TrimEnd('\\') + "\\";
             BackupOriginals(game, log);
 
+            var previous = File.Exists(game.ManifestFile) ? File.ReadAllLines(game.ManifestFile) : new string[0];
             var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            using (var zip = ZipFile.OpenRead(zipPath))
+            try
             {
-                foreach (var e in zip.Entries)
+                using (var zip = ZipFile.OpenRead(zipPath))
                 {
-                    if (e.FullName.EndsWith("/")) continue;
-                    string rel;
-                    if (e.FullName.StartsWith("Anomaly/", StringComparison.OrdinalIgnoreCase)) rel = e.FullName.Substring(8);
-                    else if (e.FullName.StartsWith("gamedata/", StringComparison.OrdinalIgnoreCase)) rel = e.FullName;
-                    else continue;   // fomod\ and anything else is for mod managers
+                    foreach (var e in zip.Entries)
+                    {
+                        if (e.FullName.EndsWith("/")) continue;
+                        string rel;
+                        if (e.FullName.StartsWith("Anomaly/", StringComparison.OrdinalIgnoreCase)) rel = e.FullName.Substring(8);
+                        else if (e.FullName.StartsWith("gamedata/", StringComparison.OrdinalIgnoreCase)) rel = e.FullName;
+                        else continue;   // fomod\ and anything else is for mod managers
 
-                    string dest = Path.GetFullPath(Path.Combine(root, rel.Replace('/', '\\')));
-                    if (!dest.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue;   // no paths outside the game
-                    Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                    e.ExtractToFile(dest, true);
-                    written.Add(dest.Substring(root.Length));
+                        string dest = InsideGame(root, rel.Replace('/', '\\'));
+                        if (dest == null) continue;
+                        Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                        e.ExtractToFile(dest, true);
+                        written.Add(dest.Substring(root.Length));
+                    }
                 }
+            }
+            catch
+            {
+                // Half-installed: remember both builds' files so the retry can still clean up.
+                File.WriteAllLines(game.ManifestFile, previous.Where(l => l.Length > 0).Union(written, StringComparer.OrdinalIgnoreCase));
+                throw;
             }
 
             // Remove what the previous build installed and this one no longer carries
-            // (a stale co-op script would still run).
-            if (File.Exists(game.ManifestFile))
+            // (a stale co-op script would still run). The manifest is a plain file under
+            // appdata, so only ever delete inside the game's bin and gamedata folders.
+            foreach (var old in previous)
             {
-                foreach (var old in File.ReadAllLines(game.ManifestFile))
-                {
-                    if (old.Length == 0 || written.Contains(old)) continue;
-                    string path = Path.Combine(root, old);
-                    if (File.Exists(path)) { File.Delete(path); log.Report("Removed old file " + old); }
-                }
+                if (old.Length == 0 || written.Contains(old)) continue;
+                string path = InsideGame(root, old);
+                if (path == null) continue;
+                string under = path.Substring(root.Length);
+                if (!under.StartsWith("bin\\", StringComparison.OrdinalIgnoreCase) &&
+                    !under.StartsWith("gamedata\\", StringComparison.OrdinalIgnoreCase)) continue;
+                if (File.Exists(path)) { File.Delete(path); log.Report("Removed old file " + old); }
             }
             File.WriteAllLines(game.ManifestFile, written.OrderBy(x => x));
             log.Report($"{written.Count} files installed.");
         }
 
+        // The full path of a relative path in the game folder, or null if it would land outside it.
+        static string InsideGame(string root, string rel)
+        {
+            if (rel.Length == 0 || Path.IsPathRooted(rel) || rel.IndexOfAny(Path.GetInvalidPathChars()) >= 0) return null;
+            string full = Path.GetFullPath(Path.Combine(root, rel));
+            return full.StartsWith(root, StringComparison.OrdinalIgnoreCase) && full.Length > root.Length ? full : null;
+        }
+
         // Once, before the first install: keep the stock exes so the game can be put back.
+        // Copied into a temporary folder first, so a failed copy is retried next time.
         static void BackupOriginals(GameInstall game, IProgress<string> log)
         {
             string backup = Path.Combine(game.Bin, "_stock_backup");
             if (Directory.Exists(backup)) return;
-            Directory.CreateDirectory(backup);
+            string tmp = backup + ".partial";
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+            Directory.CreateDirectory(tmp);
             foreach (var f in Directory.GetFiles(game.Bin, "*.exe"))
-                File.Copy(f, Path.Combine(backup, Path.GetFileName(f)));
+                File.Copy(f, Path.Combine(tmp, Path.GetFileName(f)));
+            Directory.Move(tmp, backup);
             log.Report("Backed up the original game exes to bin\\_stock_backup.");
         }
     }

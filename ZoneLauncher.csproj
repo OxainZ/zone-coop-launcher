@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <!-- .NET Framework 4.8 ships with Windows 10/11, so the exe needs no runtime install. -->
   <PropertyGroup>
@@ -9,7 +9,7 @@
     <Nullable>disable</Nullable>
     <AssemblyName>ZoneCoopLauncher</AssemblyName>
     <RootNamespace>ZoneLauncher</RootNamespace>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <Product>Zone Co-op Launcher</Product>
     <Description>Installs, updates and joins co-op sessions for S.T.A.L.K.E.R. Anomaly 1.5.3 (unofficial fan tool).</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>

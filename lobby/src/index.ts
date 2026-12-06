@@ -34,7 +34,22 @@ const TURN_URLS = [
 ];
 
 const MAX_MESSAGE = 16 * 1024;     // signals are a few hundred bytes; bound abuse
-const ID_RE = /^[0-9]{1,20}$/;     // the game's u64 player id, as decimal
+const MAX_SIGNAL = 4096;           // one ICE signal's base64
+const MAX_LISTED = 100;            // /servers entries
+const SOCKETS_PER_IP = 8;          // a household or a test PC runs a few games, not dozens
+const HOSTS_PER_IP = 3;
+const TURN_EVERY_MS = 60 * 1000;   // a game asks again every few minutes at most
+// Token bucket per socket: a burst of ICE signals, then a few messages a second.
+const BURST = 40, PER_SEC = 10;
+
+// The game's player id: SteamID64 shape 0x01100001_xxxxxxxx (see xrr_lobby.cpp self_id),
+// in canonical decimal, so "0076…" cannot pose as "76…".
+const ID_LO = 0x0110000100000001n, ID_HI = 0x01100001ffffffffn;
+function validId(s: string): boolean {
+  if (!/^[1-9][0-9]{16,19}$/.test(s)) return false;
+  const v = BigInt(s);
+  return v >= ID_LO && v <= ID_HI;
+}
 
 interface HostInfo {
   name: string;
@@ -46,9 +61,16 @@ interface HostInfo {
 
 interface Attachment {
   id: string;
+  ip: string;
+  keyHash?: string;   // sha256 of the game's per-run key: only that game may take the id over
   since: number;
   host?: HostInfo;
   hostSince?: number;
+}
+
+async function sha256(s: string): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 function clean(s: unknown, max: number): string {
@@ -62,12 +84,21 @@ function int(n: unknown, lo: number, hi: number): number {
 
 export class Lobby extends DurableObject<Env> {
   turnCache?: { msg: string; until: number };
+  turnPending?: Promise<string | null>;
+  // In memory only: reset when the object hibernates, which is fine for flood control.
+  buckets = new WeakMap<WebSocket, { tokens: number; at: number; turnAt: number }>();
 
   // {"t":"turn","servers":"a,b","user":"u","pass":"p"}: flat strings, so the game's
   // minimal JSON reader can take them as they are.
   async turnMessage(): Promise<string | null> {
     if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_SECRET) return null;
     if (this.turnCache && this.turnCache.until > Date.now()) return this.turnCache.msg;
+    // Simultaneous connects share one Cloudflare call.
+    this.turnPending ??= this.fetchTurn().finally(() => { this.turnPending = undefined; });
+    return this.turnPending;
+  }
+
+  async fetchTurn(): Promise<string | null> {
     const res = await fetch(
       `https://rtc.live.cloudflare.com/v1/turn/keys/${this.env.TURN_KEY_ID}/credentials/generate-ice-servers`,
       {
@@ -104,16 +135,32 @@ export class Lobby extends DurableObject<Env> {
     if (url.pathname === "/servers") return Response.json(this.servers(url.searchParams.get("build")));
 
     const id = url.searchParams.get("id") ?? "";
-    if (!ID_RE.test(id)) return new Response("bad id", { status: 400 });
+    if (!validId(id)) return new Response("bad id", { status: 400 });
+    const key = url.searchParams.get("key") ?? "";
+    if (key && !/^[0-9a-f]{32}$/.test(key)) return new Response("bad key", { status: 400 });
+    const keyHash = key ? await sha256(key) : undefined;
+    const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
 
-    // One socket per player id: a reconnect replaces the stale one.
-    for (const old of this.ctx.getWebSockets(id)) {
+    // One socket per player id. A reconnect of the same game (same key) replaces its stale
+    // socket; anyone else asking for an id that is live is refused, so a listed host's
+    // public id cannot be taken over. (0.3.0 games send no key and can still be replaced.)
+    const live = this.ctx.getWebSockets(id).filter((ws) => ws.readyState === WebSocket.OPEN);
+    for (const old of live) {
+      const a = old.deserializeAttachment() as Attachment | null;
+      if (a?.keyHash && a.keyHash !== keyHash) return new Response("id in use", { status: 409 });
+    }
+    const fromIp = this.ctx.getWebSockets(`ip:${ip}`)
+      .filter((ws) => ws.readyState === WebSocket.OPEN && !live.includes(ws));
+    if (fromIp.length >= SOCKETS_PER_IP) return new Response("too many connections", { status: 429 });
+
+    for (const old of live) {
       try { old.close(4000, "replaced"); } catch { /* already closing */ }
     }
 
     const [client, server] = Object.values(new WebSocketPair());
-    this.ctx.acceptWebSocket(server, [id]);
-    server.serializeAttachment({ id, since: Date.now() } satisfies Attachment);
+    this.ctx.acceptWebSocket(server, [id, `ip:${ip}`]);
+    server.serializeAttachment({ id, ip, keyHash, since: Date.now() } satisfies Attachment);
+    this.buckets.set(server, { tokens: BURST, at: Date.now(), turnAt: Date.now() });
     this.ctx.waitUntil(this.sendTurn(server));
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -124,14 +171,30 @@ export class Lobby extends DurableObject<Env> {
       if (ws.readyState !== WebSocket.OPEN) continue;
       const a = ws.deserializeAttachment() as Attachment | null;
       if (!a?.host) continue;
-      if (build && a.host.build !== build) continue;
+      if (build !== null && a.host.build !== build) continue;
       list.push({ id: a.id, ...a.host, since: a.hostSince });
     }
     list.sort((x, y) => (y.players - x.players) || x.name.localeCompare(y.name));
-    return list;
+    return list.slice(0, MAX_LISTED);
+  }
+
+  // False when the socket is sending faster than any game does; it is then closed.
+  allow(ws: WebSocket): boolean {
+    const now = Date.now();
+    let b = this.buckets.get(ws);
+    if (!b) { b = { tokens: BURST, at: now, turnAt: 0 }; this.buckets.set(ws, b); }
+    b.tokens = Math.min(BURST, b.tokens + (now - b.at) / 1000 * PER_SEC);
+    b.at = now;
+    if (b.tokens < 1) return false;
+    b.tokens -= 1;
+    return true;
   }
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
+    if (!this.allow(ws)) {
+      try { ws.close(1008, "too many messages"); } catch { /* gone */ }
+      return;
+    }
     if (typeof raw !== "string" || raw.length > MAX_MESSAGE) return;
     let msg: any;
     try { msg = JSON.parse(raw); } catch { return; }
@@ -141,7 +204,7 @@ export class Lobby extends DurableObject<Env> {
       case "signal": {
         // Forward an introduction message to one other player, tagged with the sender.
         const to = String(msg.to ?? "");
-        if (!ID_RE.test(to) || typeof msg.d !== "string") return;
+        if (!validId(to) || typeof msg.d !== "string" || msg.d.length > MAX_SIGNAL) return;
         const out = JSON.stringify({ t: "signal", from: me.id, d: msg.d });
         for (const peer of this.ctx.getWebSockets(to)) {
           try { peer.send(out); } catch { /* peer went away */ }
@@ -149,22 +212,35 @@ export class Lobby extends DurableObject<Env> {
         return;
       }
       case "host": {
+        const build = clean(msg.build, 40);
+        if (!build) return;
+        if (!me.host) {
+          const hosting = this.ctx.getWebSockets(`ip:${me.ip}`).filter((s) => s !== ws &&
+            s.readyState === WebSocket.OPEN && (s.deserializeAttachment() as Attachment | null)?.host);
+          if (hosting.length >= HOSTS_PER_IP) return;
+        }
+        const max = int(msg.max, 1, 64);
         const host: HostInfo = {
           name: clean(msg.name, 40) || "Unnamed Zone",
           map: clean(msg.map, 40),
-          players: int(msg.players, 1, 64),
-          max: int(msg.max, 1, 64),
-          build: clean(msg.build, 40),
+          players: Math.min(int(msg.players, 1, 64), max),
+          max,
+          build,
         };
         ws.serializeAttachment({ ...me, host, hostSince: me.hostSince ?? Date.now() } satisfies Attachment);
         return;
       }
       case "turn": {
-        await this.sendTurn(ws);   // a long session refreshing its relay credentials
+        // A long session refreshing its relay credentials, or a retry after a failed fetch.
+        const b = this.buckets.get(ws);
+        if (b && Date.now() - b.turnAt < TURN_EVERY_MS) return;
+        if (b) b.turnAt = Date.now();
+        await this.sendTurn(ws);
         return;
       }
       case "unhost": {
-        ws.serializeAttachment({ id: me.id, since: me.since } satisfies Attachment);
+        const { host: _h, hostSince: _s, ...rest } = me;
+        ws.serializeAttachment(rest satisfies Attachment);
         return;
       }
     }

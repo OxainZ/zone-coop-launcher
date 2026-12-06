@@ -127,17 +127,20 @@ namespace ZoneLauncher
             {
                 var list = await Lobby.GetServers(settings.LobbyUrl);
                 string selected = servers.SelectedItems.Count == 1 ? ((ServerEntry)servers.SelectedItems[0].Tag).Id : null;
-                string mine = Game.InstalledVersion();
+                string mine = Game.Problem() == null ? Game.InstalledVersion() : "";
                 servers.BeginUpdate();
-                servers.Items.Clear();
-                foreach (var entry in list)
+                try
                 {
-                    var item = new ListViewItem(new[] { entry.Name, entry.Map, $"{entry.Players}/{entry.Max}", entry.Build }) { Tag = entry };
-                    if (mine.Length > 0 && entry.Build != mine) item.ForeColor = SystemColors.GrayText;
-                    servers.Items.Add(item);
-                    if (entry.Id == selected) item.Selected = true;
+                    servers.Items.Clear();
+                    foreach (var entry in list)
+                    {
+                        var item = new ListViewItem(new[] { entry.Name, entry.Map, $"{entry.Players}/{entry.Max}", entry.Build }) { Tag = entry };
+                        if (mine.Length > 0 && entry.Build != mine) item.ForeColor = SystemColors.GrayText;
+                        servers.Items.Add(item);
+                        if (entry.Id == selected) item.Selected = true;
+                    }
                 }
-                servers.EndUpdate();
+                finally { servers.EndUpdate(); }
                 listStatus.Text = list.Count == 0
                     ? "No games online right now. Your friend's game shows here once they load a save with hosting on."
                     : $"{list.Count} online - updated {DateTime.Now:HH:mm:ss}";
@@ -193,6 +196,8 @@ namespace ZoneLauncher
         {
             if (servers.SelectedItems.Count != 1) return;
             var entry = (ServerEntry)servers.SelectedItems[0].Tag;
+            if (busy || Game.Problem() != null || !Game.CoopInstalled) return;
+            if (!GameInstall.IsPlayerId(entry.Id)) return;
             string mine = Game.InstalledVersion();
             if (entry.Build != mine)
             {
@@ -225,6 +230,7 @@ namespace ZoneLauncher
         void Launch(string joinTarget, string joinLabel = null)
         {
             var game = Game;
+            if (busy || game.Problem() != null || !game.CoopInstalled) return;
             string name = GameInstall.CleanName(playerName.Text);
             if (name.Length == 0)
             {
@@ -241,6 +247,23 @@ namespace ZoneLauncher
                     "Update available", MessageBoxButtons.YesNoCancel);
                 if (answer == DialogResult.Cancel) return;
                 if (answer == DialogResult.Yes) { _ = InstallLatest(); return; }
+            }
+
+            if (!GameInstall.VcRuntimeOk())
+            {
+                var answer = MessageBox.Show(this,
+                    "The co-op build needs a newer Microsoft Visual C++ runtime (2015-2026, x64) than this PC has. " +
+                    "Without it the game may not start or may crash when connecting.\n\n" +
+                    "Download Microsoft's installer now? Run it, then click Play again.",
+                    "Visual C++ runtime", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+                if (answer == DialogResult.Yes)
+                {
+                    try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(GameInstall.VcRuntimeUrl) { UseShellExecute = true }); }
+                    catch (Exception ex) { Log("Could not open the download: " + ex.Message); }
+                    return;
+                }
+                if (answer == DialogResult.Cancel) return;
+                // No: start anyway.
             }
 
             // Play hosts (online or by IP) once a save loads; a joining game must not open a session of its own.

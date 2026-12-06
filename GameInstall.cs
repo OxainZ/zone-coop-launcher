@@ -26,7 +26,8 @@ namespace ZoneLauncher
         /// <summary>Null when the folder is an Anomaly install, else what is wrong with it.</summary>
         public string Problem()
         {
-            if (string.IsNullOrWhiteSpace(Root) || !Directory.Exists(Root)) return "Pick your Anomaly 1.5.3 folder.";
+            if (string.IsNullOrWhiteSpace(Root) || Root.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || !Directory.Exists(Root))
+                return "Pick your Anomaly 1.5.3 folder.";
             if (!File.Exists(Path.Combine(Root, "fsgame.ltx")) || !Directory.Exists(Path.Combine(Root, "db")))
                 return "That folder is not an Anomaly install (no fsgame.ltx / db folder).";
             if (!File.Exists(Path.Combine(Root, "changes152to153.txt")))
@@ -39,6 +40,28 @@ namespace ZoneLauncher
 
         public string InstalledVersion() => File.Exists(VersionFile) ? File.ReadAllText(VersionFile).Trim() : "";
         public bool CoopInstalled => File.Exists(Exe) && InstalledVersion().Length > 0;
+
+        // The co-op exe and GameNetworkingSockets.dll are built with MSVC 14.52 (VS 2026); the
+        // installed Visual C++ runtime must be at least that new, or the game can fail to start
+        // or crash in the networking code. Anomaly's own requirement ("2015-2022") is older.
+        public const int MinVcRuntimeMinor = 52;
+        public const string VcRuntimeUrl = "https://aka.ms/vc14/vc_redist.x64.exe";
+
+        public static bool VcRuntimeOk()
+        {
+            using (var key = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64)
+                .OpenSubKey(@"SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\X64"))
+            {
+                if (key == null || !(key.GetValue("Installed") is int installed) || installed != 1) return false;
+                return key.GetValue("Major") is int major && key.GetValue("Minor") is int minor
+                    && (major > 14 || (major == 14 && minor >= MinVcRuntimeMinor));
+            }
+        }
+
+        public bool IsRunning() => Process.GetProcessesByName(Path.GetFileNameWithoutExtension(ExeName)).Length > 0;
+
+        // A server-list id is the host's decimal player id and nothing else: it goes on the command line.
+        public static bool IsPlayerId(string id) => id != null && Regex.IsMatch(id, "^[1-9][0-9]{0,19}$");
 
         // Letters, digits, '_' and '-' only: the host rejects a name it would have to change.
         public static string CleanName(string name)

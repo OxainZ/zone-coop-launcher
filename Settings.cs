@@ -38,12 +38,17 @@ namespace ZoneLauncher
                     case "PlayerName": s.PlayerName = value; break;
                     case "LastServer": s.LastServer = value; break;
                     case "ReleaseRepo": if (value.Length > 0) s.ReleaseRepo = value; break;
-                    case "LobbyUrl": if (value.Length > 0) s.LobbyUrl = value; break;
+                    case "LobbyUrl": if (IsLobbyUrl(value)) s.LobbyUrl = value; break;
                     case "HostOnList": s.HostOnList = value != "0"; break;
                 }
             }
             return s;
         }
+
+        // The lobby URL is passed on the game's command line: only a plain http(s) address.
+        static bool IsLobbyUrl(string value) =>
+            Uri.TryCreate(value, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp)
+            && value.IndexOfAny(new[] { ' ', '\t', '"' }) < 0;
 
         public void Save()
         {
