@@ -82,6 +82,9 @@ namespace ZoneLauncher
                 ["xrr_player_name"] = name,
                 ["xrr_host_session"] = host ? "on" : "off",
                 ["xrr_host_steam"] = online ? "on" : "off",   // in this build "steam" = the lobby's P2P session
+                // On at engine default, and with Anomaly's terrain shaders it can stop the ground
+                // from drawing (flat grey, seen on an RX 9070 XT).
+                ["r4_enable_tessellation"] = "off",
             };
             // user.ltx is in the system ANSI code page; read and write it the same way.
             var lines = File.Exists(path) ? File.ReadAllLines(path, Encoding.Default).ToList() : new System.Collections.Generic.List<string>();
@@ -106,9 +109,35 @@ namespace ZoneLauncher
         /// <summary>Starts the game; joinTarget is a host's player id from the server list, or an IP:port.</summary>
         public Process Launch(string joinTarget, string lobbyUrl)
         {
+            ArchiveLastLog();
             string args = "-xrr_lobby " + Lobby.GameUrl(lobbyUrl);
             if (joinTarget != null) args += " -xrr_join " + joinTarget;
             return Process.Start(new ProcessStartInfo(Exe, args) { WorkingDirectory = Bin, UseShellExecute = false });
+        }
+
+        public const int KeptSessionLogs = 30;
+        public string SessionLogs => Path.Combine(AppData, "logs", "sessions");
+
+        /// <summary>The game empties its log at every start; keep the last session's in logs\sessions,
+        /// named by when it ended, and the newest <see cref="KeptSessionLogs"/> of them.</summary>
+        public void ArchiveLastLog()
+        {
+            try
+            {
+                var logs = new DirectoryInfo(Path.Combine(AppData, "logs"));
+                if (!logs.Exists) return;
+                Directory.CreateDirectory(SessionLogs);
+                foreach (var log in logs.GetFiles("xray_*.log"))
+                {
+                    string dest = Path.Combine(SessionLogs, log.LastWriteTime.ToString("yyyy-MM-dd_HH-mm-ss") + ".log");
+                    if (log.Length > 0 && !File.Exists(dest)) log.CopyTo(dest);
+                }
+                foreach (var old in new DirectoryInfo(SessionLogs).GetFiles("*.log")
+                             .OrderByDescending(f => f.Name).Skip(KeptSessionLogs))
+                    old.Delete();
+            }
+            catch (IOException) { }               // a log kept open elsewhere must not stop the game starting
+            catch (UnauthorizedAccessException) { }
         }
     }
 }
