@@ -31,12 +31,27 @@ namespace ZoneLauncher
             return c;
         }
 
-        public static async Task<ReleaseInfo> GetLatest(string repo)
+        /// <summary>The newest release; with testBuilds, pre-releases count too (GitHub's "latest" never is one).</summary>
+        public static async Task<ReleaseInfo> GetLatest(string repo, bool testBuilds = false)
         {
             if (repo.StartsWith("REPLACE_", StringComparison.Ordinal))
                 throw new InvalidOperationException("No release source is set yet (ReleaseRepo in settings.ini).");
-            string json = await Http.GetStringAsync($"https://api.github.com/repos/{repo}/releases/latest");
-            var root = (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(json);
+            var json = new JavaScriptSerializer();
+            if (!testBuilds)
+                return FromRelease((Dictionary<string, object>)json.DeserializeObject(
+                    await Http.GetStringAsync($"https://api.github.com/repos/{repo}/releases/latest")));
+            // Newest first; drafts are not listed for anonymous callers, but skip them anyway.
+            var list = ((object[])json.DeserializeObject(
+                    await Http.GetStringAsync($"https://api.github.com/repos/{repo}/releases?per_page=20")))
+                .Cast<Dictionary<string, object>>()
+                .Where(r => !(r["draft"] is bool d && d));
+            var newest = list.FirstOrDefault();
+            if (newest == null) throw new InvalidOperationException("No releases found.");
+            return FromRelease(newest);
+        }
+
+        static ReleaseInfo FromRelease(Dictionary<string, object> root)
+        {
             var assets = ((object[])root["assets"]).Cast<Dictionary<string, object>>().ToList();
             var zip = assets.FirstOrDefault(a => ((string)a["name"]).EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
             if (zip == null) throw new InvalidOperationException("The latest release has no .zip build attached.");

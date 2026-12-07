@@ -31,7 +31,7 @@ namespace ZoneLauncher
                     var game = new GameInstall(gameDir);
                     string problem = game.Problem();
                     if (problem != null) { Log("FAIL " + problem); return 2; }
-                    var rel = Updater.GetLatest(Settings.Load().ReleaseRepo).GetAwaiter().GetResult();
+                    var s = Settings.Load(); var rel = Updater.GetLatest(s.ReleaseRepo, s.TestBuilds).GetAwaiter().GetResult();
                     Log("latest " + rel.Tag);
                     // Synchronous progress: Progress<T> would post to a missing UI thread.
                     Updater.Install(game, rel, new SyncProgress(Log)).GetAwaiter().GetResult();

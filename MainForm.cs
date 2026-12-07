@@ -31,6 +31,7 @@ namespace ZoneLauncher
         readonly Button join = new Button { Text = "Join", AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont, FontStyle.Bold) };
 
         readonly CheckBox hostOnList = new CheckBox { Text = "Online: list my game for friends (untick to host by direct IP)", AutoSize = true, Dock = DockStyle.Fill };
+        readonly CheckBox testBuilds = new CheckBox { Text = "Test builds (newest, untested co-op versions: everyone in a game must be on the same one)", AutoSize = true, Dock = DockStyle.Fill };
         readonly CheckBox hideIp = new CheckBox { Text = "Hide my IP from other players (online games go through the relay: a little more ping)", AutoSize = true, Dock = DockStyle.Fill };
         readonly Button play = new Button { Text = "Play / Host", AutoSize = true };
         readonly TextBox server = new TextBox { Dock = DockStyle.Fill };
@@ -77,6 +78,7 @@ namespace ZoneLauncher
             Add(null, listStatus, Buttons(refresh, join));
             Add(null, hostOnList, play);
             Add(null, hideIp);
+            Add(null, testBuilds);
             Add("Direct IP (optional)", server, joinIp);
             Add(null, log, null, 35);
             foreach (var s in styles) grid.RowStyles.Add(s);
@@ -88,6 +90,15 @@ namespace ZoneLauncher
             hostOnList.Checked = settings.HostOnList;
             hideIp.Checked = settings.HideIp;
             hideIp.CheckedChanged += (s, e) => { settings.HideIp = hideIp.Checked; settings.Save(); };
+            testBuilds.Checked = settings.TestBuilds;
+            // Switching channel installs that channel's newest build (or goes back to the normal one).
+            testBuilds.CheckedChanged += async (s, e) =>
+            {
+                settings.TestBuilds = testBuilds.Checked; settings.Save();
+                latest = null;
+                await CheckForUpdate();
+                await AutoInstall();
+            };
 
             browse.Click += (s, e) => BrowseForGame();
             gameDir.Leave += (s, e) => { settings.GameDir = gameDir.Text.Trim(); settings.Save(); Refresh_(); };
@@ -190,7 +201,7 @@ namespace ZoneLauncher
         {
             try
             {
-                latest = await Updater.GetLatest(settings.ReleaseRepo);
+                latest = await Updater.GetLatest(settings.ReleaseRepo, settings.TestBuilds);
                 Log($"Latest co-op build: {latest.Tag}");
             }
             catch (Exception ex) { Log("Could not check for updates: " + ex.Message); }
@@ -222,7 +233,7 @@ namespace ZoneLauncher
             busy = true; Refresh_();
             try
             {
-                if (latest == null) latest = await Updater.GetLatest(settings.ReleaseRepo);
+                if (latest == null) latest = await Updater.GetLatest(settings.ReleaseRepo, settings.TestBuilds);
                 await Updater.Install(game, latest, new Progress<string>(Log));
                 // The co-op release rewrites files some mods replace (shader files of Screen Space Shaders and
                 // Enhanced Shaders), so mods go back on top; the automatic ones (MCM) install here too.

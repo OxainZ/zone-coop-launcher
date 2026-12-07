@@ -21,6 +21,8 @@ namespace ZoneLauncher
         public bool HostOnList = true;
         // Online games go only through the lobby's relay, so other players never see this PC's IP.
         public bool HideIp = false;
+        // Install the newest release even when it is a pre-release (test builds for chosen testers).
+        public bool TestBuilds = false;
 
         static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZoneCoopLauncher");
         static string FilePath => Path.Combine(Dir, "settings.ini");
@@ -43,6 +45,7 @@ namespace ZoneLauncher
                     case "LobbyUrl": if (IsLobbyUrl(value)) s.LobbyUrl = value; break;
                     case "HostOnList": s.HostOnList = value != "0"; break;
                     case "HideIp": s.HideIp = value == "1"; break;
+                    case "TestBuilds": s.TestBuilds = value == "1"; break;
                 }
             }
             return s;
@@ -65,6 +68,7 @@ namespace ZoneLauncher
                 "LobbyUrl=" + LobbyUrl,
                 "HostOnList=" + (HostOnList ? "1" : "0"),
                 "HideIp=" + (HideIp ? "1" : "0"),
+                "TestBuilds=" + (TestBuilds ? "1" : "0"),
             };
             File.WriteAllLines(FilePath, lines, Encoding.UTF8);
         }
