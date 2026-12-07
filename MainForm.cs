@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -16,8 +17,8 @@ namespace ZoneLauncher
         readonly TextBox playerName = new TextBox { Dock = DockStyle.Fill, MaxLength = 24 };
         readonly Label status = new Label { AutoSize = true, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
         readonly Button update = new Button { Text = "Install / Update co-op", AutoSize = true };
-        readonly Label graphicsStatus = new Label { AutoSize = true, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
-        readonly Button graphics = new Button { Text = "Install graphics pack", AutoSize = true };
+        readonly Label modsStatus = new Label { AutoSize = true, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
+        readonly Button mods = new Button { Text = "Install mods", AutoSize = true };
 
         readonly ListView servers = new ListView
         {
@@ -68,7 +69,7 @@ namespace ZoneLauncher
             Add("Anomaly 1.5.3 folder", gameDir, browse);
             Add("Your player name", playerName);
             Add("Co-op build", status, update);
-            Add("HD shaders", graphicsStatus, graphics);
+            Add("Mods", modsStatus, mods);
             Add(null, new Label { Text = "Online games", AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont, FontStyle.Bold) });
             Add(null, servers, null, 65);
             Add(null, listStatus, Buttons(refresh, join));
@@ -86,7 +87,7 @@ namespace ZoneLauncher
             browse.Click += (s, e) => BrowseForGame();
             gameDir.Leave += (s, e) => { settings.GameDir = gameDir.Text.Trim(); settings.Save(); Refresh_(); };
             update.Click += async (s, e) => await InstallLatest();
-            graphics.Click += async (s, e) => await InstallGraphics();
+            mods.Click += async (s, e) => await InstallMods();
             refresh.Click += async (s, e) => await RefreshServers();
             join.Click += (s, e) => JoinSelected();
             servers.DoubleClick += (s, e) => JoinSelected();
@@ -118,10 +119,8 @@ namespace ZoneLauncher
             else status.Text = $"{installed} installed";
             bool ready = problem == null && game.CoopInstalled;
             update.Enabled = !busy && problem == null;
-            graphics.Enabled = !busy && problem == null;
-            graphicsStatus.Text = problem != null ? "" : GraphicsPack.IsInstalled(game)
-                ? "Screen Space Shaders installed (everyone in a session needs it)"
-                : "Not installed: better lighting, reflections, fog and terrain";
+            mods.Enabled = (!busy || waitingForDownloads) && problem == null;
+            modsStatus.Text = problem != null ? "" : ModStatus(game);
             play.Enabled = joinIp.Enabled = !busy && ready;
             join.Enabled = !busy && ready && servers.SelectedItems.Count == 1;
         }
@@ -191,6 +190,9 @@ namespace ZoneLauncher
             {
                 if (latest == null) latest = await Updater.GetLatest(settings.ReleaseRepo);
                 await Updater.Install(game, latest, new Progress<string>(Log));
+                // The co-op release rewrites files some mods replace (five shader files of Screen Space Shaders).
+                if (ModCatalog.Installed(game).Count > 0)
+                    await ModCatalog.Install(game, new HashSet<string>(), new Progress<string>(Log));
             }
             catch (Exception ex)
             {
@@ -200,25 +202,66 @@ namespace ZoneLauncher
             busy = false; Refresh_();
         }
 
-        async Task InstallGraphics()
+        static string ModStatus(GameInstall game)
+        {
+            var have = ModCatalog.Installed(game);
+            if (have.Count == 0) return "None: HD shaders, Enhanced Shaders, Boomsticks and Sharpsticks";
+            return string.Join(", ", ModCatalog.All.Where(m => have.Contains(m.Id)).Select(m => m.Name));
+        }
+
+        bool waitingForDownloads;
+
+        /// <summary>Opens the page of every mod whose download is missing, waits for the files to land in
+        /// Downloads, then installs all of them in order.</summary>
+        async Task InstallMods()
         {
             var game = Game;
             if (busy || game.Problem() != null) return;
-            if (game.IsRunning()) { MessageBox.Show(this, "Close the game first.", "Graphics pack"); return; }
-            string zip = GraphicsPack.FindZip();
-            if (zip == null)
+            if (waitingForDownloads) { waitingForDownloads = false; Log("Stopped waiting for downloads."); return; }
+            if (game.IsRunning()) { MessageBox.Show(this, "Close the game first.", "Mods"); return; }
+
+            var missing = ModCatalog.All.Where(m => ModCatalog.FindDownload(m) == null).ToList();
+            if (missing.Count > 0)
             {
-                if (MessageBox.Show(this, "Download Screen Space Shaders (Update 23.5, for Anomaly 1.5.3) from ModDB into your Downloads folder, then click \"Install graphics pack\" again.\n\nOpen the download page now?",
-                        "Graphics pack", MessageBoxButtons.YesNo) == DialogResult.Yes)
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(GraphicsPack.PageUrl) { UseShellExecute = true });
-                return;
+                string list = string.Join("\n", missing.Select(m => $"- {m.Name} ({m.Hint})"));
+                if (MessageBox.Show(this, $"These mods are not in your Downloads folder yet:\n\n{list}\n\nThe launcher opens their pages. Click Download on each and save to Downloads: it installs everything once they are all there.",
+                        "Mods", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+                foreach (var m in missing)
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(m.Page) { UseShellExecute = true });
+
+                waitingForDownloads = true;
+                mods.Text = "Stop waiting";
+                Log("Waiting for the downloads to finish ...");
+                var sizes = new Dictionary<string, long>();
+                while (waitingForDownloads)
+                {
+                    await Task.Delay(3000);
+                    bool allStable = true;
+                    foreach (var m in ModCatalog.All)
+                    {
+                        string f = ModCatalog.FindDownload(m);
+                        if (f == null) { allStable = false; continue; }
+                        long size = new FileInfo(f).Length;
+                        if (!sizes.TryGetValue(f, out long before) || before != size) allStable = false;
+                        sizes[f] = size;
+                    }
+                    if (allStable) break;
+                }
+                mods.Text = "Install mods";
+                if (!waitingForDownloads) return;
+                waitingForDownloads = false;
             }
+
             busy = true; Refresh_();
-            try { await Task.Run(() => GraphicsPack.Install(game, zip, new Progress<string>(Log))); }
+            try
+            {
+                await ModCatalog.Install(game, new HashSet<string>(ModCatalog.All.Select(m => m.Id)), new Progress<string>(Log));
+                Log("Mods installed. Everyone in a session needs the same mods: your friends click \"Install mods\" too.");
+            }
             catch (Exception ex)
             {
-                Log("Graphics install failed: " + ex.Message);
-                MessageBox.Show(this, ex.Message, "Graphics install failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Log("Mod install failed: " + ex.Message);
+                MessageBox.Show(this, ex.Message, "Mod install failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             busy = false; Refresh_();
         }
