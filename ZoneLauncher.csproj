@@ -9,7 +9,7 @@
     <Nullable>disable</Nullable>
     <AssemblyName>ZoneCoopLauncher</AssemblyName>
     <RootNamespace>ZoneLauncher</RootNamespace>
-    <Version>0.3.4</Version>
+    <Version>0.3.5</Version>
     <Product>Zone Co-op Launcher</Product>
     <Description>Installs, updates and joins co-op sessions for S.T.A.L.K.E.R. Anomaly 1.5.3 (unofficial fan tool).</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>

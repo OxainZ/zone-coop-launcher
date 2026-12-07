@@ -176,6 +176,7 @@ namespace ZoneLauncher
                 Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) };
             try { dirs.AddRange(BrowserDirs()); } catch (Exception) { }
             if (File.Exists(ExtraDirsFile)) dirs.AddRange(File.ReadAllLines(ExtraDirsFile));
+            dirs.Add(RescueDir);
             return dirs.Where(d => !string.IsNullOrWhiteSpace(d) && Path.IsPathRooted(d) && Directory.Exists(d))
                        .Select(d => Path.GetFullPath(d).TrimEnd('\\')).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
@@ -188,6 +189,77 @@ namespace ZoneLauncher
             if (mod.Auto) return null;
             return dirs.SelectMany(d => new DirectoryInfo(d).GetFiles(mod.FilePattern))
                 .OrderByDescending(f => f.LastWriteTimeUtc).Select(f => f.FullName).FirstOrDefault();
+        }
+
+        // Browsers (Edge most of all) can sit at 100 % on a big ModDB file and never rename it from
+        // "Unconfirmed 123.crdownload"; closing the browser then deletes it. A finished-but-stuck file is
+        // a complete archive: recognised by its contents and copied out under the mod's own name.
+        static string RescueDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ZoneCoopLauncher", "rescued");
+        static readonly Dictionary<string, string> RescueName = new Dictionary<string, string>
+        {
+            ["bas"] = "Boomsticks_and_Sharpsticks_02-Oct-2022.7z",
+            ["es"] = "Enhanced_Shaders_Color_Grading_1.10.zip",
+            ["sss"] = "ScreenSpaceShaders_Update23_5.zip",
+        };
+        static readonly HashSet<string> rescueChecked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Copies out any stalled browser download that is a complete mod archive. Returns what it rescued.</summary>
+        public static async Task<List<string>> RescueStalledDownloads()
+        {
+            var rescued = new List<string>();
+            foreach (string dir in SearchDirs())
+                foreach (var f in new DirectoryInfo(dir).GetFiles("*.crdownload").Concat(new DirectoryInfo(dir).GetFiles("*.part")))
+                {
+                    // Still growing, or too small to be one of these mods: look again later.
+                    if (f.Length < 50L * 1024 * 1024 || DateTime.UtcNow - f.LastWriteTimeUtc < TimeSpan.FromSeconds(20)) continue;
+                    string key = f.FullName + "|" + f.Length;
+                    if (!rescueChecked.Add(key)) continue;
+                    string listing = await ListArchive(f.FullName);
+                    if (listing == null) continue;   // incomplete or not an archive
+                    var mod = All.FirstOrDefault(m => RescueName.ContainsKey(m.Id) &&
+                        listing.IndexOf(Steps(m.Id, new HashSet<string>()).First(), StringComparison.OrdinalIgnoreCase) >= 0);
+                    if (mod == null) continue;
+                    Directory.CreateDirectory(RescueDir);
+                    string dest = Path.Combine(RescueDir, RescueName[mod.Id]);
+                    await Task.Run(() =>
+                    {
+                        using (var src = new FileStream(f.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                        using (var dst = File.Create(dest + ".tmp")) src.CopyTo(dst);
+                        if (File.Exists(dest)) File.Delete(dest);
+                        File.Move(dest + ".tmp", dest);
+                    });
+                    rescued.Add(mod.Name);
+                }
+            return rescued;
+        }
+
+        // The archive's file list, or null when it is not a whole zip / 7z (both keep their index at the end).
+        static async Task<string> ListArchive(string path)
+        {
+            var head = new byte[2];
+            using (var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                if (s.Read(head, 0, 2) < 2) return null;
+            if (head[0] == 'P' && head[1] == 'K')
+                return await Task.Run(() =>
+                {
+                    try
+                    {
+                        using (var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                        using (var z = new ZipArchive(s, ZipArchiveMode.Read))
+                            return string.Join("\n", z.Entries.Select(e => e.FullName.Replace('/', '\\')));
+                    }
+                    catch (InvalidDataException) { return null; }
+                });
+            if (head[0] != '7' || head[1] != 'z') return null;
+            var psi = new ProcessStartInfo(await SevenZip(), $"l \"{path}\"")
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            using (var p = Process.Start(psi))
+            {
+                var output = p.StandardOutput.ReadToEndAsync();
+                var errors = p.StandardError.ReadToEndAsync();
+                await Task.Run(() => p.WaitForExit());
+                return p.ExitCode == 0 ? await output : null;
+            }
         }
 
         /// <summary>The mod a file is the download of, or null.</summary>
@@ -205,6 +277,9 @@ namespace ZoneLauncher
             string root = Path.GetFullPath(game.Root).TrimEnd('\\') + "\\";
             var written = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             var done = new List<string>();
+            // Removed only when every mod went in: a half-copied set mixes shader versions.
+            Directory.CreateDirectory(game.AppData);
+            File.WriteAllText(IncompleteFile(game), "1");
             foreach (var mod in All.Where(m => chosen.Contains(m.Id)))
             {
                 string archive = mod.Auto ? await Fetch(mod, log) : FindDownload(mod);
@@ -247,7 +322,13 @@ namespace ZoneLauncher
             var files = File.Exists(FilesFile(game)) ? new SortedSet<string>(File.ReadAllLines(FilesFile(game)), StringComparer.OrdinalIgnoreCase) : new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             files.UnionWith(written);
             File.WriteAllLines(FilesFile(game), files);
+            File.Delete(IncompleteFile(game));
         }
+
+        static string IncompleteFile(GameInstall game) => Path.Combine(game.AppData, "zone_mods_incomplete.txt");
+
+        /// <summary>True when the last mod install stopped part way.</summary>
+        public static bool InstallIncomplete(GameInstall game) => File.Exists(IncompleteFile(game));
 
         static async Task Unpack(string archive, string dest)
         {

@@ -285,6 +285,8 @@ namespace ZoneLauncher
                 while (waitingForDownloads)
                 {
                     await Task.Delay(3000);
+                    try { foreach (var name in await ModCatalog.RescueStalledDownloads()) Log($"{name}: the browser got stuck at the end of the download; the launcher took the finished file."); }
+                    catch (Exception ex) { Log("Could not check stuck downloads: " + ex.Message); }
                     bool allStable = true;
                     var dirs = ModCatalog.SearchDirs();
                     foreach (var m in ModCatalog.All.Where(x => !x.Auto))
@@ -389,6 +391,13 @@ namespace ZoneLauncher
                 }
                 if (answer == DialogResult.Cancel) return;
                 // No: start anyway.
+            }
+
+            if (ModCatalog.InstallIncomplete(game))
+            {
+                MessageBox.Show(this, "The last mod install did not finish, so the game's files are a mix of versions and it would fail to start " +
+                    "(\"shader compilation failed\"). Click \"Install mods\" and wait for \"Mods installed.\" first.", "Mods not finished", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
             }
 
             // Play hosts (online or by IP) once a save loads; a joining game must not open a session of its own.
