@@ -16,6 +16,8 @@ namespace ZoneLauncher
         readonly TextBox playerName = new TextBox { Dock = DockStyle.Fill, MaxLength = 24 };
         readonly Label status = new Label { AutoSize = true, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
         readonly Button update = new Button { Text = "Install / Update co-op", AutoSize = true };
+        readonly Label graphicsStatus = new Label { AutoSize = true, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
+        readonly Button graphics = new Button { Text = "Install graphics pack", AutoSize = true };
 
         readonly ListView servers = new ListView
         {
@@ -66,6 +68,7 @@ namespace ZoneLauncher
             Add("Anomaly 1.5.3 folder", gameDir, browse);
             Add("Your player name", playerName);
             Add("Co-op build", status, update);
+            Add("HD shaders", graphicsStatus, graphics);
             Add(null, new Label { Text = "Online games", AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont, FontStyle.Bold) });
             Add(null, servers, null, 65);
             Add(null, listStatus, Buttons(refresh, join));
@@ -83,6 +86,7 @@ namespace ZoneLauncher
             browse.Click += (s, e) => BrowseForGame();
             gameDir.Leave += (s, e) => { settings.GameDir = gameDir.Text.Trim(); settings.Save(); Refresh_(); };
             update.Click += async (s, e) => await InstallLatest();
+            graphics.Click += async (s, e) => await InstallGraphics();
             refresh.Click += async (s, e) => await RefreshServers();
             join.Click += (s, e) => JoinSelected();
             servers.DoubleClick += (s, e) => JoinSelected();
@@ -114,6 +118,10 @@ namespace ZoneLauncher
             else status.Text = $"{installed} installed";
             bool ready = problem == null && game.CoopInstalled;
             update.Enabled = !busy && problem == null;
+            graphics.Enabled = !busy && problem == null;
+            graphicsStatus.Text = problem != null ? "" : GraphicsPack.IsInstalled(game)
+                ? "Screen Space Shaders installed (everyone in a session needs it)"
+                : "Not installed: better lighting, reflections, fog and terrain";
             play.Enabled = joinIp.Enabled = !busy && ready;
             join.Enabled = !busy && ready && servers.SelectedItems.Count == 1;
         }
@@ -188,6 +196,29 @@ namespace ZoneLauncher
             {
                 Log("Install failed: " + ex.Message);
                 MessageBox.Show(this, ex.Message, "Install failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            busy = false; Refresh_();
+        }
+
+        async Task InstallGraphics()
+        {
+            var game = Game;
+            if (busy || game.Problem() != null) return;
+            if (game.IsRunning()) { MessageBox.Show(this, "Close the game first.", "Graphics pack"); return; }
+            string zip = GraphicsPack.FindZip();
+            if (zip == null)
+            {
+                if (MessageBox.Show(this, "Download Screen Space Shaders (Update 23.5, for Anomaly 1.5.3) from ModDB into your Downloads folder, then click \"Install graphics pack\" again.\n\nOpen the download page now?",
+                        "Graphics pack", MessageBoxButtons.YesNo) == DialogResult.Yes)
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(GraphicsPack.PageUrl) { UseShellExecute = true });
+                return;
+            }
+            busy = true; Refresh_();
+            try { await Task.Run(() => GraphicsPack.Install(game, zip, new Progress<string>(Log))); }
+            catch (Exception ex)
+            {
+                Log("Graphics install failed: " + ex.Message);
+                MessageBox.Show(this, ex.Message, "Graphics install failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             busy = false; Refresh_();
         }
