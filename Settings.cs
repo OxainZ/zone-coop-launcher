@@ -19,6 +19,8 @@ namespace ZoneLauncher
         public string ReleaseRepo = DefaultReleaseRepo;
         public string LobbyUrl = DefaultLobbyUrl;
         public bool HostOnList = true;
+        // Online games go only through the lobby's relay, so other players never see this PC's IP.
+        public bool HideIp = false;
 
         static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZoneCoopLauncher");
         static string FilePath => Path.Combine(Dir, "settings.ini");
@@ -40,6 +42,7 @@ namespace ZoneLauncher
                     case "ReleaseRepo": if (value.Length > 0) s.ReleaseRepo = value; break;
                     case "LobbyUrl": if (IsLobbyUrl(value)) s.LobbyUrl = value; break;
                     case "HostOnList": s.HostOnList = value != "0"; break;
+                    case "HideIp": s.HideIp = value == "1"; break;
                 }
             }
             return s;
@@ -61,6 +64,7 @@ namespace ZoneLauncher
                 "ReleaseRepo=" + ReleaseRepo,
                 "LobbyUrl=" + LobbyUrl,
                 "HostOnList=" + (HostOnList ? "1" : "0"),
+                "HideIp=" + (HideIp ? "1" : "0"),
             };
             File.WriteAllLines(FilePath, lines, Encoding.UTF8);
         }

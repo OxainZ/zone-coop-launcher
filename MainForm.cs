@@ -31,6 +31,7 @@ namespace ZoneLauncher
         readonly Button join = new Button { Text = "Join", AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont, FontStyle.Bold) };
 
         readonly CheckBox hostOnList = new CheckBox { Text = "Online: list my game for friends (untick to host by direct IP)", AutoSize = true, Dock = DockStyle.Fill };
+        readonly CheckBox hideIp = new CheckBox { Text = "Hide my IP from other players (online games go through the relay: a little more ping)", AutoSize = true, Dock = DockStyle.Fill };
         readonly Button play = new Button { Text = "Play / Host", AutoSize = true };
         readonly TextBox server = new TextBox { Dock = DockStyle.Fill };
         readonly Button joinIp = new Button { Text = "Join IP", AutoSize = true };
@@ -75,6 +76,7 @@ namespace ZoneLauncher
             Add(null, servers, null, 65);
             Add(null, listStatus, Buttons(refresh, join));
             Add(null, hostOnList, play);
+            Add(null, hideIp);
             Add("Direct IP (optional)", server, joinIp);
             Add(null, log, null, 35);
             foreach (var s in styles) grid.RowStyles.Add(s);
@@ -84,6 +86,8 @@ namespace ZoneLauncher
             playerName.Text = settings.PlayerName;
             server.Text = settings.LastServer;
             hostOnList.Checked = settings.HostOnList;
+            hideIp.Checked = settings.HideIp;
+            hideIp.CheckedChanged += (s, e) => { settings.HideIp = hideIp.Checked; settings.Save(); };
 
             browse.Click += (s, e) => BrowseForGame();
             gameDir.Leave += (s, e) => { settings.GameDir = gameDir.Text.Trim(); settings.Save(); Refresh_(); };
@@ -430,6 +434,7 @@ namespace ZoneLauncher
             settings.LastServer = server.Text.Trim();
             settings.GameDir = gameDir.Text.Trim();
             settings.HostOnList = hostOnList.Checked;
+            settings.HideIp = hideIp.Checked;
             settings.Save();
             // Optional ReShade look; a failed download must not stop the game starting.
             busy = true; Refresh_();   // no second launch while the effects download
@@ -439,12 +444,16 @@ namespace ZoneLauncher
             try
             {
                 game.WriteCoopSettings(name, host, hostOnList.Checked);
-                var process = game.Launch(joinTarget, settings.LobbyUrl);
+                var process = game.Launch(joinTarget, settings.LobbyUrl, hideIp.Checked);
                 process.EnableRaisingEvents = true;
                 process.Exited += (s, e) => BeginInvoke(new Action(() => OfferCrashReport(game)));
                 if (joinTarget != null) Log($"Starting the game and joining {joinLabel} as {name} ...");
                 else if (hostOnList.Checked) Log($"Starting the game as {name}. Load a save or start a new game: it then shows on the server list for your friends.");
                 else Log($"Starting the game as {name}, hosting by direct IP on port {GameInstall.DefaultPort}.");
+                // Direct-IP games connect straight to an address: the relay cannot hide it there.
+                bool directIp = joinTarget != null ? GameInstall.NormaliseAddress(joinTarget) != null : !hostOnList.Checked;
+                if (hideIp.Checked) Log(directIp ? "Note: \"Hide my IP\" only works for online (server list) games, not direct IP."
+                                                 : "Your IP is hidden: this game connects only through the relay.");
             }
             catch (Exception ex) { Log("Could not start the game: " + ex.Message); }
         }

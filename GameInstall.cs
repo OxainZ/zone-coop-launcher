@@ -124,11 +124,13 @@ namespace ZoneLauncher
         }
 
         /// <summary>Starts the game; joinTarget is a host's player id from the server list, or an IP:port.</summary>
-        public Process Launch(string joinTarget, string lobbyUrl)
+        public Process Launch(string joinTarget, string lobbyUrl, bool relayOnly)
         {
             ArchiveLastLog();
             string args = "-xrr_lobby " + Lobby.GameUrl(lobbyUrl);
             if (joinTarget != null) args += " -xrr_join " + joinTarget;
+            // Online (lobby) connections offer only the TURN relay address, so the other side never learns our IP.
+            if (relayOnly) args += " -xrr_relay_only";
             return Process.Start(new ProcessStartInfo(Exe, args) { WorkingDirectory = Bin, UseShellExecute = false });
         }
 
