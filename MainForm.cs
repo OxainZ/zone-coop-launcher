@@ -260,6 +260,30 @@ namespace ZoneLauncher
             }
         }
 
+        string lastCrashOffered;
+
+        /// <summary>After the game closes: if it stopped on an error, offer the log, zipped on the Desktop, to send.</summary>
+        void OfferCrashReport(GameInstall game)
+        {
+            string log;
+            try { log = game.CrashedLog(); } catch (IOException) { return; }
+            if (log == null) return;
+            string stamp = log + File.GetLastWriteTimeUtc(log).Ticks;
+            if (stamp == lastCrashOffered) return;
+            lastCrashOffered = stamp;
+            Log("The game stopped on an error.");
+            if (MessageBox.Show(this, "The game stopped on an error. Save a crash report (the game's log) to your Desktop, " +
+                    "so you can send it to whoever runs your co-op setup?", "Game crashed", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                return;
+            try
+            {
+                string zip = game.SaveCrashReport(log);
+                Log("Crash report saved: " + zip);
+                System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + zip + "\"");
+            }
+            catch (Exception ex) { Log("Could not save the crash report: " + ex.Message); }
+        }
+
         async Task InstallMods()
         {
             var game = Game;
@@ -415,7 +439,9 @@ namespace ZoneLauncher
             try
             {
                 game.WriteCoopSettings(name, host, hostOnList.Checked);
-                game.Launch(joinTarget, settings.LobbyUrl);
+                var process = game.Launch(joinTarget, settings.LobbyUrl);
+                process.EnableRaisingEvents = true;
+                process.Exited += (s, e) => BeginInvoke(new Action(() => OfferCrashReport(game)));
                 if (joinTarget != null) Log($"Starting the game and joining {joinLabel} as {name} ...");
                 else if (hostOnList.Checked) Log($"Starting the game as {name}. Load a save or start a new game: it then shows on the server list for your friends.");
                 else Log($"Starting the game as {name}, hosting by direct IP on port {GameInstall.DefaultPort}.");

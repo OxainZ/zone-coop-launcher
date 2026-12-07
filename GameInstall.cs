@@ -156,5 +156,41 @@ namespace ZoneLauncher
             catch (IOException) { }               // a log kept open elsewhere must not stop the game starting
             catch (UnauthorizedAccessException) { }
         }
+
+        // What the engine writes when it stops on an error: a fatal assert or crash, or a shader that
+        // does not compile (the dialog the player sees says only "check your log file").
+        static readonly string[] CrashMarkers = { "FATAL ERROR", "stack trace:", ": error X" };
+
+        /// <summary>The game's log when its last run ended on an error, else null.</summary>
+        public string CrashedLog()
+        {
+            var logs = new DirectoryInfo(Path.Combine(AppData, "logs"));
+            if (!logs.Exists) return null;
+            var log = logs.GetFiles("xray_*.log").OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault();
+            if (log == null || log.Length == 0) return null;
+            string text;
+            using (var s = new FileStream(log.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var r = new StreamReader(s, Encoding.Default)) text = r.ReadToEnd();
+            return CrashMarkers.Any(m => text.IndexOf(m, StringComparison.Ordinal) >= 0) ? log.FullName : null;
+        }
+
+        /// <summary>Zips the crashed log, and any crash dump written since the run started, onto the Desktop.</summary>
+        public string SaveCrashReport(string log)
+        {
+            string zip = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                $"Zone crash report {DateTime.Now:yyyy-MM-dd HH-mm}.zip");
+            if (File.Exists(zip)) File.Delete(zip);
+            using (var z = System.IO.Compression.ZipFile.Open(zip, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, log, Path.GetFileName(log));
+                DateTime started = File.GetCreationTimeUtc(log);
+                foreach (var dump in new DirectoryInfo(Path.GetDirectoryName(log)).GetFiles("*.mdmp")
+                             .Where(d => d.LastWriteTimeUtc >= started && d.Length < 64L * 1024 * 1024))
+                    System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, dump.FullName, dump.Name);
+                foreach (var name in new[] { VersionFile, Path.Combine(AppData, "zone_mods.txt") })
+                    if (File.Exists(name)) System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, name, Path.GetFileName(name));
+            }
+            return zip;
+        }
     }
 }
