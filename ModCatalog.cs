@@ -16,6 +16,10 @@ namespace ZoneLauncher
     {
         public string Id, Name, Page, FilePattern, Hint;
         public bool ChangesGameplay;   // changes config files: everyone in a session needs it
+        // Set for mods their author publishes on GitHub: the launcher fetches the archive itself (pinned to
+        // a commit, so the content never changes under us) and installs it for everyone, no clicks.
+        public string ArchiveUrl;
+        public bool Auto => ArchiveUrl != null;
     }
 
     internal static class ModCatalog
@@ -23,6 +27,13 @@ namespace ZoneLauncher
         // Install order is this list's order: later mods overwrite earlier ones.
         public static readonly ModInfo[] All =
         {
+            // Anomaly Mod Configuration Menu (RAX-Anomaly): the in-game settings menu other mods use,
+            // Screen Space Shaders included. Without it SSS runs on its script defaults (motion blur and
+            // weapon edge blur on) and cannot be set in game.
+            new ModInfo { Id = "mcm", Name = "Mod Configuration Menu", ChangesGameplay = true,
+                Page = "https://github.com/RAX-Anomaly/Anomaly-Mod-Configuration-Menu",
+                ArchiveUrl = "https://github.com/RAX-Anomaly/Anomaly-Mod-Configuration-Menu/archive/" + McmCommit + ".zip",
+                Hint = "1.7.2, from GitHub" },
             new ModInfo { Id = "bas", Name = "Boomsticks and Sharpsticks", ChangesGameplay = true,
                 Page = "https://www.moddb.com/search?q=Boomsticks+and+Sharpsticks",
                 FilePattern = "Boomsticks_and_Sharpsticks_*.7z", Hint = "the main file, 02-Oct-2022" },
@@ -54,6 +65,7 @@ namespace ZoneLauncher
         {
             switch (id)
             {
+                case "mcm": return new[] { "Anomaly-Mod-Configuration-Menu-" + McmCommit };
                 case "bas": return new[] { "001. Boomsticks and Sharpsticks 02-Oct-2022" };
                 case "es": return new[] { "01 Enhanced Shaders - PBR", "02 Enhanced Color Grading" };
                 case "sss":
@@ -67,6 +79,34 @@ namespace ZoneLauncher
                     return list;
             }
             throw new ArgumentException(id);
+        }
+
+        const string McmCommit = "0e0484ba9636336abee8e89a79c2daece5249689";   // MCM 1.7.2
+
+        static string Cache => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ZoneCoopLauncher", "mods");
+
+        /// <summary>The archive of an automatic mod, downloaded once into the launcher's cache.</summary>
+        static async Task<string> Fetch(ModInfo mod, IProgress<string> log)
+        {
+            string file = Path.Combine(Cache, mod.Id + "-" + Path.GetFileName(new Uri(mod.ArchiveUrl).AbsolutePath));
+            if (File.Exists(file)) return file;
+            Directory.CreateDirectory(Cache);
+            log.Report($"{mod.Name}: downloading ...");
+            using (var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) })
+            {
+                http.DefaultRequestHeaders.UserAgent.ParseAdd("ZoneCoopLauncher");
+                byte[] bytes = await http.GetByteArrayAsync(mod.ArchiveUrl);
+                File.WriteAllBytes(file + ".part", bytes);
+            }
+            File.Move(file + ".part", file);
+            return file;
+        }
+
+        /// <summary>True when an automatic mod is not installed in this game yet.</summary>
+        public static bool AutoModsMissing(GameInstall game)
+        {
+            var have = Installed(game);
+            return All.Any(m => m.Auto && !have.Contains(m.Id));
         }
 
         static readonly string[] CopiedFolders = { "gamedata", "db", "appdata" };
@@ -88,7 +128,7 @@ namespace ZoneLauncher
         /// <summary>The newest matching file in Downloads, or null.</summary>
         public static string FindDownload(ModInfo mod)
         {
-            if (!Directory.Exists(Downloads)) return null;
+            if (mod.Auto || !Directory.Exists(Downloads)) return null;
             return new DirectoryInfo(Downloads).GetFiles(mod.FilePattern)
                 .OrderByDescending(f => f.LastWriteTimeUtc).Select(f => f.FullName).FirstOrDefault();
         }
@@ -99,12 +139,13 @@ namespace ZoneLauncher
             var previous = Installed(game);
             var chosen = new HashSet<string>(previous, StringComparer.OrdinalIgnoreCase);
             chosen.UnionWith(wanted);
+            chosen.UnionWith(All.Where(m => m.Auto).Select(m => m.Id));   // everyone gets these
             string root = Path.GetFullPath(game.Root).TrimEnd('\\') + "\\";
             var written = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             var done = new List<string>();
             foreach (var mod in All.Where(m => chosen.Contains(m.Id)))
             {
-                string archive = FindDownload(mod);
+                string archive = mod.Auto ? await Fetch(mod, log) : FindDownload(mod);
                 if (archive == null) { log.Report($"{mod.Name}: its download is not in Downloads, skipped."); continue; }
                 string tmp = Path.Combine(Path.GetTempPath(), "zone_mod_" + Guid.NewGuid().ToString("N"));
                 try

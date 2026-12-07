@@ -196,7 +196,15 @@ namespace ZoneLauncher
         {
             var game = Game;
             if (latest == null || busy || game.Problem() != null || game.IsRunning()) return;
-            if (game.InstalledVersion() == latest.Tag) return;
+            if (game.InstalledVersion() == latest.Tag)
+            {
+                if (!ModCatalog.AutoModsMissing(game)) return;
+                busy = true; Refresh_();
+                try { await ModCatalog.Install(game, new HashSet<string>(), new Progress<string>(Log)); }
+                catch (Exception ex) { Log("Mod install failed: " + ex.Message); }
+                busy = false; Refresh_();
+                return;
+            }
             Log(game.InstalledVersion().Length == 0 ? $"Installing co-op build {latest.Tag} ..." : $"Updating co-op to {latest.Tag} ...");
             await InstallLatest();
         }
@@ -210,9 +218,9 @@ namespace ZoneLauncher
             {
                 if (latest == null) latest = await Updater.GetLatest(settings.ReleaseRepo);
                 await Updater.Install(game, latest, new Progress<string>(Log));
-                // The co-op release rewrites files some mods replace (five shader files of Screen Space Shaders).
-                if (ModCatalog.Installed(game).Count > 0)
-                    await ModCatalog.Install(game, new HashSet<string>(), new Progress<string>(Log));
+                // The co-op release rewrites files some mods replace (shader files of Screen Space Shaders and
+                // Enhanced Shaders), so mods go back on top; the automatic ones (MCM) install here too.
+                await ModCatalog.Install(game, new HashSet<string>(), new Progress<string>(Log));
             }
             catch (Exception ex)
             {
@@ -240,7 +248,7 @@ namespace ZoneLauncher
             if (waitingForDownloads) { waitingForDownloads = false; Log("Stopped waiting for downloads."); return; }
             if (game.IsRunning()) { MessageBox.Show(this, "Close the game first.", "Mods"); return; }
 
-            var missing = ModCatalog.All.Where(m => ModCatalog.FindDownload(m) == null).ToList();
+            var missing = ModCatalog.All.Where(m => !m.Auto && ModCatalog.FindDownload(m) == null).ToList();
             if (missing.Count > 0)
             {
                 string list = string.Join("\n", missing.Select(m => $"- {m.Name} ({m.Hint})"));
@@ -257,7 +265,7 @@ namespace ZoneLauncher
                 {
                     await Task.Delay(3000);
                     bool allStable = true;
-                    foreach (var m in ModCatalog.All)
+                    foreach (var m in ModCatalog.All.Where(x => !x.Auto))
                     {
                         string f = ModCatalog.FindDownload(m);
                         if (f == null) { allStable = false; continue; }
