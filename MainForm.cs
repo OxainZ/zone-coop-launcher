@@ -95,7 +95,16 @@ namespace ZoneLauncher
             joinIp.Click += (s, e) => JoinIp();
             play.Click += (s, e) => Launch(null);
             autoRefresh.Tick += async (s, e) => { if (ContainsFocus) await RefreshServers(); };
-            Shown += async (s, e) => { Refresh_(); autoRefresh.Start(); await Task.WhenAll(CheckForUpdate(), RefreshServers()); };
+            Shown += async (s, e) =>
+            {
+                Refresh_();
+                // The launcher updates itself first: a newer one may install co-op builds differently.
+                try { if (await SelfUpdate.Run(new Progress<string>(Log))) { Close(); return; } }
+                catch (Exception ex) { Log("Could not check for a launcher update: " + ex.Message); }
+                autoRefresh.Start();
+                await Task.WhenAll(CheckForUpdate(), RefreshServers());
+                await AutoInstall();
+            };
         }
 
         static FlowLayoutPanel Buttons(params Control[] controls)
@@ -167,6 +176,7 @@ namespace ZoneLauncher
                 settings.GameDir = dlg.SelectedPath;
                 settings.Save();
                 Refresh_();
+                _ = AutoInstall();
             }
         }
 
@@ -179,6 +189,16 @@ namespace ZoneLauncher
             }
             catch (Exception ex) { Log("Could not check for updates: " + ex.Message); }
             Refresh_();
+        }
+
+        /// <summary>At start: installs the latest co-op build when the game folder lacks it or has an older one.</summary>
+        async Task AutoInstall()
+        {
+            var game = Game;
+            if (latest == null || busy || game.Problem() != null || game.IsRunning()) return;
+            if (game.InstalledVersion() == latest.Tag) return;
+            Log(game.InstalledVersion().Length == 0 ? $"Installing co-op build {latest.Tag} ..." : $"Updating co-op to {latest.Tag} ...");
+            await InstallLatest();
         }
 
         async Task InstallLatest()

@@ -13,6 +13,7 @@ namespace ZoneLauncher
             // build and writes the log to stdout-less install_log.txt beside the exe (for testing).
             if (args.Length == 2 && args[0] == "--install") return HeadlessInstall(args[1]);
 
+            SelfUpdate.CleanupOld();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainForm());
