@@ -86,12 +86,25 @@ namespace ZoneLauncher
                 // from drawing (flat grey, seen on an RX 9070 XT).
                 ["r4_enable_tessellation"] = "off",
             };
+            // Once per game folder, so players can change them afterwards: Enhanced Shaders' neutral colour
+            // grading (the engine's 0,0,0 makes ES crush mid-tones to near black), full-resolution textures
+            // (Anomaly's default drops the top two mip levels) and 16x anisotropic filtering.
+            bool firstLook = !File.Exists(LookMarker);
+            if (firstLook)
+            {
+                values["r__color_grading"] = "(0.500000, 0.500000, 0.500000)";
+                values["texture_lod"] = "0";
+                values["r__tf_aniso"] = "16";
+            }
             // user.ltx is in the system ANSI code page; read and write it the same way.
             var lines = File.Exists(path) ? File.ReadAllLines(path, Encoding.Default).ToList() : new System.Collections.Generic.List<string>();
             lines.RemoveAll(l => values.Keys.Any(k => l.StartsWith(k + " ", StringComparison.Ordinal)));
             lines.AddRange(values.Select(kv => kv.Key + " " + kv.Value));
             File.WriteAllLines(path, lines, Encoding.Default);
+            if (firstLook) File.WriteAllText(LookMarker, "1");
         }
+
+        public string LookMarker => Path.Combine(AppData, "zone_look_settings.txt");
 
         /// <summary>"1.2.3.4" or "1.2.3.4:port" → normalised "IP:port", or null.</summary>
         public static string NormaliseAddress(string text)

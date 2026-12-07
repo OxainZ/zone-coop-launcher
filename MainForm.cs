@@ -301,7 +301,7 @@ namespace ZoneLauncher
             Launch(address, address);
         }
 
-        void Launch(string joinTarget, string joinLabel = null)
+        async void Launch(string joinTarget, string joinLabel = null)
         {
             var game = Game;
             if (busy || game.Problem() != null || !game.CoopInstalled) return;
@@ -347,6 +347,11 @@ namespace ZoneLauncher
             settings.GameDir = gameDir.Text.Trim();
             settings.HostOnList = hostOnList.Checked;
             settings.Save();
+            // Optional ReShade look; a failed download must not stop the game starting.
+            busy = true; Refresh_();   // no second launch while the effects download
+            try { await ReShadeLook.Apply(game, new Progress<string>(Log)); }
+            catch (Exception ex) { Log("Could not add the ReShade look (the game starts without it): " + ex.Message); }
+            busy = false; Refresh_();
             try
             {
                 game.WriteCoopSettings(name, host, hostOnList.Checked);
