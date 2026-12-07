@@ -23,6 +23,8 @@ namespace ZoneLauncher
         public bool HideIp = false;
         // Install the newest release even when it is a pre-release (test builds for chosen testers).
         public bool TestBuilds = false;
+        // When hosting: stalkers answer free-form talk through the local Ollama model.
+        public bool AiNpcs = false;
 
         static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZoneCoopLauncher");
         static string FilePath => Path.Combine(Dir, "settings.ini");
@@ -46,6 +48,7 @@ namespace ZoneLauncher
                     case "HostOnList": s.HostOnList = value != "0"; break;
                     case "HideIp": s.HideIp = value == "1"; break;
                     case "TestBuilds": s.TestBuilds = value == "1"; break;
+                    case "AiNpcs": s.AiNpcs = value == "1"; break;
                 }
             }
             return s;
@@ -69,6 +72,7 @@ namespace ZoneLauncher
                 "HostOnList=" + (HostOnList ? "1" : "0"),
                 "HideIp=" + (HideIp ? "1" : "0"),
                 "TestBuilds=" + (TestBuilds ? "1" : "0"),
+                "AiNpcs=" + (AiNpcs ? "1" : "0"),
             };
             File.WriteAllLines(FilePath, lines, Encoding.UTF8);
         }

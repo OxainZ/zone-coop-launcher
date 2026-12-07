@@ -31,6 +31,7 @@ namespace ZoneLauncher
         readonly Button join = new Button { Text = "Join", AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont, FontStyle.Bold) };
 
         readonly CheckBox hostOnList = new CheckBox { Text = "Online: list my game for friends (untick to host by direct IP)", AutoSize = true, Dock = DockStyle.Fill };
+        readonly CheckBox aiNpcs = new CheckBox { Text = "AI stalkers you can talk to (when you host; needs Ollama with " + AiNpcs.Model + ")", AutoSize = true, Dock = DockStyle.Fill };
         readonly CheckBox testBuilds = new CheckBox { Text = "Test builds (newest, untested co-op versions: everyone in a game must be on the same one)", AutoSize = true, Dock = DockStyle.Fill };
         readonly CheckBox hideIp = new CheckBox { Text = "Hide my IP from other players (online games go through the relay: a little more ping)", AutoSize = true, Dock = DockStyle.Fill };
         readonly Button play = new Button { Text = "Play / Host", AutoSize = true };
@@ -78,6 +79,7 @@ namespace ZoneLauncher
             Add(null, listStatus, Buttons(refresh, join));
             Add(null, hostOnList, play);
             Add(null, hideIp);
+            Add(null, aiNpcs);
             Add(null, testBuilds);
             Add("Direct IP (optional)", server, joinIp);
             Add(null, log, null, 35);
@@ -90,6 +92,8 @@ namespace ZoneLauncher
             hostOnList.Checked = settings.HostOnList;
             hideIp.Checked = settings.HideIp;
             hideIp.CheckedChanged += (s, e) => { settings.HideIp = hideIp.Checked; settings.Save(); };
+            aiNpcs.Checked = settings.AiNpcs;
+            aiNpcs.CheckedChanged += (s, e) => { settings.AiNpcs = aiNpcs.Checked; settings.Save(); };
             testBuilds.Checked = settings.TestBuilds;
             // Switching channel installs that channel's newest build (or goes back to the normal one).
             testBuilds.CheckedChanged += async (s, e) =>
@@ -451,10 +455,18 @@ namespace ZoneLauncher
             busy = true; Refresh_();   // no second launch while the effects download
             try { await ReShadeLook.Apply(game, new Progress<string>(Log)); }
             catch (Exception ex) { Log("Could not add the ReShade look (the game starts without it): " + ex.Message); }
-            busy = false; Refresh_();
+            bool ai = false;
+            if (host && aiNpcs.Checked)
+            {
+                busy = true; Refresh_();
+                string problem = await AiNpcs.Check(new Progress<string>(Log));
+                busy = false; Refresh_();
+                if (problem != null) Log(problem);
+                else { ai = true; Log("AI stalkers are on: talk to a stalker and pick \"Let's just talk\"."); }
+            }
             try
             {
-                game.WriteCoopSettings(name, host, hostOnList.Checked);
+                game.WriteCoopSettings(name, host, hostOnList.Checked, ai);
                 var process = game.Launch(joinTarget, settings.LobbyUrl, hideIp.Checked);
                 process.EnableRaisingEvents = true;
                 process.Exited += (s, e) => BeginInvoke(new Action(() => OfferCrashReport(game)));

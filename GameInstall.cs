@@ -73,7 +73,7 @@ namespace ZoneLauncher
         /// <summary>Writes co-op settings into appdata\user.ltx, the game's own settings file:
         /// the player name, whether a loaded game opens a session, and whether that session is an online
         /// (server-list, no ports needed) one or a direct-IP one on port 27015.</summary>
-        public void WriteCoopSettings(string name, bool host, bool online)
+        public void WriteCoopSettings(string name, bool host, bool online, bool aiNpcs = false)
         {
             Directory.CreateDirectory(AppData);
             string path = Path.Combine(AppData, "user.ltx");
@@ -89,6 +89,8 @@ namespace ZoneLauncher
                 // AnomalyLauncher) the engine keeps r2_sun_static on, and Enhanced Shaders + Screen Space
                 // Shaders fail to compile combine_1 under USE_R2_STATIC_SUN.
                 ["renderer"] = "renderer_r4",
+                // Only the host talks to the model; a joining game must never run it.
+                ["xrr_ai_npc"] = host && aiNpcs ? "on" : "off",
             };
             // Once per game folder, so players can change them afterwards: Enhanced Shaders' neutral colour
             // grading (the engine's 0,0,0 makes ES crush mid-tones to near black), full-resolution textures
