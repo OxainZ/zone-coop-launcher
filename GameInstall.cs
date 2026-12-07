@@ -85,6 +85,10 @@ namespace ZoneLauncher
                 // On at engine default, and with Anomaly's terrain shaders it can stop the ground
                 // from drawing (flat grey, seen on an RX 9070 XT).
                 ["r4_enable_tessellation"] = "off",
+                // The launcher starts the DX11 exe. Without this line (a fresh install that never ran
+                // AnomalyLauncher) the engine keeps r2_sun_static on, and Enhanced Shaders + Screen Space
+                // Shaders fail to compile combine_1 under USE_R2_STATIC_SUN.
+                ["renderer"] = "renderer_r4",
             };
             // Once per game folder, so players can change them afterwards: Enhanced Shaders' neutral colour
             // grading (the engine's 0,0,0 makes ES crush mid-tones to near black), full-resolution textures
