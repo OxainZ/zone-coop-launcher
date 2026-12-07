@@ -5,6 +5,8 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 namespace ZoneLauncher
@@ -125,13 +127,73 @@ namespace ZoneLauncher
 
         public static string Downloads => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
 
-        /// <summary>The newest matching file in Downloads, or null.</summary>
-        public static string FindDownload(ModInfo mod)
+        [DllImport("shell32.dll")]
+        static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags, IntPtr token, out IntPtr path);
+
+        // The real Downloads folder: OneDrive or the player may have moved it off %USERPROFILE%.
+        static string KnownDownloads()
         {
-            if (mod.Auto || !Directory.Exists(Downloads)) return null;
-            return new DirectoryInfo(Downloads).GetFiles(mod.FilePattern)
+            if (SHGetKnownFolderPath(new Guid("374DE290-123F-4565-9164-39C4925E467B"), 0, IntPtr.Zero, out IntPtr p) != 0) return null;
+            try { return Marshal.PtrToStringUni(p); } finally { Marshal.FreeCoTaskMem(p); }
+        }
+
+        // Folders the player pointed at with "Find files...".
+        static string ExtraDirsFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ZoneCoopLauncher", "download_dirs.txt");
+
+        public static void AddSearchDir(string dir)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(ExtraDirsFile));
+            File.AppendAllLines(ExtraDirsFile, new[] { dir });
+        }
+
+        // A browser's own "save downloads to" folder, when it is set to one.
+        static IEnumerable<string> BrowserDirs()
+        {
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            foreach (var prefs in new[] { @"Microsoft\Edge\User Data\Default\Preferences", @"Google\Chrome\User Data\Default\Preferences",
+                                          @"BraveSoftware\Brave-Browser\User Data\Default\Preferences" })
+            {
+                string f = Path.Combine(local, prefs), text;
+                try { text = File.Exists(f) ? File.ReadAllText(f) : null; } catch (IOException) { continue; }
+                if (text == null) continue;
+                foreach (Match m in Regex.Matches(text, "\"default_directory\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\""))
+                    yield return Regex.Unescape(m.Groups[1].Value);
+            }
+            string ff = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Mozilla\Firefox\Profiles");
+            if (Directory.Exists(ff))
+                foreach (var js in Directory.GetFiles(ff, "prefs.js", SearchOption.AllDirectories))
+                {
+                    Match m = Regex.Match(File.ReadAllText(js), "user_pref\\(\"browser\\.download\\.dir\", \"((?:[^\"\\\\]|\\\\.)*)\"\\);");
+                    if (m.Success) yield return Regex.Unescape(m.Groups[1].Value);
+                }
+        }
+
+        /// <summary>Every folder a downloaded mod may be in.</summary>
+        public static List<string> SearchDirs()
+        {
+            var dirs = new List<string> { KnownDownloads(), Downloads,
+                Path.Combine(Environment.GetEnvironmentVariable("OneDrive") ?? "", "Downloads"),
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) };
+            try { dirs.AddRange(BrowserDirs()); } catch (Exception) { }
+            if (File.Exists(ExtraDirsFile)) dirs.AddRange(File.ReadAllLines(ExtraDirsFile));
+            return dirs.Where(d => !string.IsNullOrWhiteSpace(d) && Path.IsPathRooted(d) && Directory.Exists(d))
+                       .Select(d => Path.GetFullPath(d).TrimEnd('\\')).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        /// <summary>The newest matching file in any download folder, or null.</summary>
+        public static string FindDownload(ModInfo mod) => FindDownload(mod, SearchDirs());
+
+        public static string FindDownload(ModInfo mod, List<string> dirs)
+        {
+            if (mod.Auto) return null;
+            return dirs.SelectMany(d => new DirectoryInfo(d).GetFiles(mod.FilePattern))
                 .OrderByDescending(f => f.LastWriteTimeUtc).Select(f => f.FullName).FirstOrDefault();
         }
+
+        /// <summary>The mod a file is the download of, or null.</summary>
+        public static ModInfo ModForFile(string path) =>
+            All.FirstOrDefault(m => !m.Auto && new DirectoryInfo(Path.GetDirectoryName(path)).GetFiles(m.FilePattern)
+                .Any(f => string.Equals(f.FullName, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)));
 
         /// <summary>Installs the given mods (and keeps every already installed one), in catalog order.</summary>
         public static async Task Install(GameInstall game, ISet<string> wanted, IProgress<string> log)

@@ -19,6 +19,7 @@ namespace ZoneLauncher
         readonly Button update = new Button { Text = "Install / Update co-op", AutoSize = true };
         readonly Label modsStatus = new Label { AutoSize = true, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
         readonly Button mods = new Button { Text = "Install mods", AutoSize = true };
+        readonly Button findFiles = new Button { Text = "Find files...", AutoSize = true, Visible = false };
 
         readonly ListView servers = new ListView
         {
@@ -69,7 +70,7 @@ namespace ZoneLauncher
             Add("Anomaly 1.5.3 folder", gameDir, browse);
             Add("Your player name", playerName);
             Add("Co-op build", status, update);
-            Add("Mods", modsStatus, mods);
+            Add("Mods", modsStatus, Buttons(findFiles, mods));
             Add(null, new Label { Text = "Online games", AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont, FontStyle.Bold) });
             Add(null, servers, null, 65);
             Add(null, listStatus, Buttons(refresh, join));
@@ -88,6 +89,7 @@ namespace ZoneLauncher
             gameDir.Leave += (s, e) => { settings.GameDir = gameDir.Text.Trim(); settings.Save(); Refresh_(); };
             update.Click += async (s, e) => await InstallLatest();
             mods.Click += async (s, e) => await InstallMods();
+            findFiles.Click += (s, e) => FindFiles();
             refresh.Click += async (s, e) => await RefreshServers();
             join.Click += (s, e) => JoinSelected();
             servers.DoubleClick += (s, e) => JoinSelected();
@@ -241,6 +243,23 @@ namespace ZoneLauncher
 
         /// <summary>Opens the page of every mod whose download is missing, waits for the files to land in
         /// Downloads, then installs all of them in order.</summary>
+        /// <summary>The player points at downloads the launcher did not find; their folders are searched from then on.</summary>
+        void FindFiles()
+        {
+            using (var dlg = new OpenFileDialog { Multiselect = true, Title = "Pick the downloaded mod files",
+                                                  Filter = "Mod downloads (*.zip;*.7z)|*.zip;*.7z", InitialDirectory = ModCatalog.Downloads })
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                foreach (var f in dlg.FileNames)
+                {
+                    var mod = ModCatalog.ModForFile(f);
+                    if (mod == null) { Log($"{Path.GetFileName(f)} is not one of the mods the launcher installs."); continue; }
+                    ModCatalog.AddSearchDir(Path.GetDirectoryName(f));
+                    Log($"Found {mod.Name}: {f}");
+                }
+            }
+        }
+
         async Task InstallMods()
         {
             var game = Game;
@@ -252,22 +271,25 @@ namespace ZoneLauncher
             if (missing.Count > 0)
             {
                 string list = string.Join("\n", missing.Select(m => $"- {m.Name} ({m.Hint})"));
-                if (MessageBox.Show(this, $"These mods are not in your Downloads folder yet:\n\n{list}\n\nThe launcher opens their pages. Click Download on each and save to Downloads: it installs everything once they are all there.",
+                if (MessageBox.Show(this, $"These mods are not downloaded yet:\n\n{list}\n\nThe launcher opens their pages. Click Download on each and leave the files as they are (don't unzip them): " +
+                        "the launcher installs everything once they are all there. If it doesn't notice a finished download, click \"Find files...\" and pick it.",
                         "Mods", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
                 foreach (var m in missing)
                     System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(m.Page) { UseShellExecute = true });
 
                 waitingForDownloads = true;
                 mods.Text = "Stop waiting";
-                Log("Waiting for the downloads to finish ...");
+                findFiles.Visible = true;
+                Log("Waiting for the downloads to finish. Looking in: " + string.Join("; ", ModCatalog.SearchDirs()));
                 var sizes = new Dictionary<string, long>();
                 while (waitingForDownloads)
                 {
                     await Task.Delay(3000);
                     bool allStable = true;
+                    var dirs = ModCatalog.SearchDirs();
                     foreach (var m in ModCatalog.All.Where(x => !x.Auto))
                     {
-                        string f = ModCatalog.FindDownload(m);
+                        string f = ModCatalog.FindDownload(m, dirs);
                         if (f == null) { allStable = false; continue; }
                         long size = new FileInfo(f).Length;
                         if (!sizes.TryGetValue(f, out long before) || before != size) allStable = false;
@@ -276,6 +298,7 @@ namespace ZoneLauncher
                     if (allStable) break;
                 }
                 mods.Text = "Install mods";
+                findFiles.Visible = false;
                 if (!waitingForDownloads) return;
                 waitingForDownloads = false;
             }
