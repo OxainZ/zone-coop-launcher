@@ -45,7 +45,7 @@ namespace ZoneLauncher
 
         public MainForm()
         {
-            Text = "Zone Co-op Launcher (Anomaly 1.5.3)";
+            Text = "Fireside — STALKER Anomaly co-op (1.5.3)";
             ClientSize = new Size(680, 560);
             MinimumSize = new Size(600, 480);
             Font = SystemFonts.MessageBoxFont;

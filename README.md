@@ -1,4 +1,4 @@
-# Zone Co-op Launcher
+# Fireside Launcher (STALKER Anomaly co-op)
 
 A small Windows launcher for co-op in **S.T.A.L.K.E.R. Anomaly 1.5.3**. It installs and updates the co-op build, sets your player name, and joins a friend's session in one click.
 

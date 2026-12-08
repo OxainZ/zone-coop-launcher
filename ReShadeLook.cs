@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 
 namespace ZoneLauncher
 {
-    /// <summary>The Zone co-op ReShade look (BloomingHDR + AMD CAS), for players who installed ReShade
+    /// <summary>The Fireside ReShade look (BloomingHDR + AMD CAS), for players who installed ReShade
     /// themselves. ReShade and the effects are not ours to ship: the effect files come straight from
     /// their authors' GitHub repositories, pinned to the commits we tested, onto the player's own PC.
     /// Applied once per game folder, so a player's own tuning afterwards is kept.</summary>
@@ -86,7 +86,7 @@ Sharpening=0.500000
         public static async Task Apply(GameInstall game, IProgress<string> log)
         {
             if (!ReShadeInstalled(game) || Applied(game)) return;
-            log.Report("ReShade found: adding the Zone co-op look (BloomingHDR + sharpening) ...");
+            log.Report("ReShade found: adding the Fireside look (BloomingHDR + sharpening) ...");
             string shaders = Path.Combine(game.Bin, "reshade-shaders", "Shaders");
             Directory.CreateDirectory(shaders);
             Directory.CreateDirectory(Path.Combine(game.Bin, "reshade-shaders", "Textures"));
@@ -111,7 +111,7 @@ Sharpening=0.500000
             File.WriteAllLines(ini, lines);
 
             File.WriteAllText(Marker(game), Version);
-            log.Report("Zone co-op look added. In game, Home opens ReShade to tune or switch it off.");
+            log.Report("Fireside look added. In game, Home opens ReShade to tune or switch it off.");
         }
 
         /// <summary>Sets key=value in [section] of an ini held as lines, adding the section or key if missing.</summary>

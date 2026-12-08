@@ -1,4 +1,4 @@
-// Zone lobby: the server list and the introduction (signalling) service for Anomaly co-op.
+// Fireside lobby: the server list and the introduction (signalling) service for Anomaly co-op.
 //
 // Every running game keeps one WebSocket open to /ws?id=<player id>. Through it:
 //   - a host announces its session, which then appears in GET /servers;
@@ -337,7 +337,7 @@ export default {
       if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected Upgrade: websocket", { status: 426 });
       return lobby.fetch(request);
     }
-    if (url.pathname === "/") return new Response("Zone co-op lobby. GET /servers for the session list.\n");
+    if (url.pathname === "/") return new Response("Fireside lobby. GET /servers for the session list.\n");
     return new Response("not found", { status: 404 });
   },
 };

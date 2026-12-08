@@ -182,7 +182,7 @@ namespace ZoneLauncher
         public string SaveCrashReport(string log)
         {
             string zip = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-                $"Zone crash report {DateTime.Now:yyyy-MM-dd HH-mm}.zip");
+                $"Fireside crash report {DateTime.Now:yyyy-MM-dd HH-mm}.zip");
             if (File.Exists(zip)) File.Delete(zip);
             using (var z = System.IO.Compression.ZipFile.Open(zip, System.IO.Compression.ZipArchiveMode.Create))
             {
