@@ -9,7 +9,7 @@
     <Nullable>disable</Nullable>
     <AssemblyName>ZoneCoopLauncher</AssemblyName>
     <RootNamespace>ZoneLauncher</RootNamespace>
-    <Version>0.4.0</Version>
+    <Version>0.4.1</Version>
     <Product>Fireside</Product>
     <AssemblyTitle>Fireside — STALKER Anomaly co-op</AssemblyTitle>
     <Description>Installs, updates and joins co-op sessions for S.T.A.L.K.E.R. Anomaly 1.5.3 (unofficial fan tool).</Description>

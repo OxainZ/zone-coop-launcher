@@ -35,3 +35,9 @@ Windows may ask to allow the game through the firewall the first time; allow it.
 ## Building
 
 .NET 8 SDK on Windows: `dotnet build -c Release`. Output: `bin\Release\net48\ZoneCoopLauncher.exe` (targets .NET Framework 4.8).
+
+## Credits and support
+
+Fireside is built on [xrRazom](https://www.moddb.com/mods/xrrazom-stalker-anomaly-co-op) (the Anomaly co-op engine fork), the Anomaly modded exes, and S.T.A.L.K.E.R. Anomaly. The X-Ray engine belongs to GSC Game World and is used under its non-commercial terms, so Fireside is free and nothing in it is ever sold or locked.
+
+If you enjoy it, you can tip the developer: [Cash App $Oxain](https://cash.app/$Oxain). It is entirely optional. Please support the authors of the mods Fireside installs as well.

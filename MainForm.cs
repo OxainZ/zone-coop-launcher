@@ -39,6 +39,13 @@ namespace ZoneLauncher
         readonly Button joinIp = new Button { Text = "Join IP", AutoSize = true };
         readonly TextBox log = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical };
         readonly Timer autoRefresh = new Timer { Interval = 10000 };
+        // An optional tip jar: the engine is GSC's under non-commercial terms, so nothing is ever sold or unlocked by it.
+        public const string DonateUrl = "https://cash.app/$Oxain";
+        readonly LinkLabel support = new LinkLabel
+        {
+            Text = "Fireside is free and always will be. Enjoying it? Tip the developer: Cash App $Oxain (optional, nothing is locked).",
+            AutoSize = true, Dock = DockStyle.Fill
+        };
 
         ReleaseInfo latest;
         bool busy, listing;
@@ -83,6 +90,8 @@ namespace ZoneLauncher
             Add(null, testBuilds);
             Add("Direct IP (optional)", server, joinIp);
             Add(null, log, null, 35);
+            support.LinkArea = new LinkArea(support.Text.IndexOf("Cash App"), "Cash App $Oxain".Length);
+            Add(null, support);
             foreach (var s in styles) grid.RowStyles.Add(s);
             Controls.Add(grid);
 
@@ -114,6 +123,11 @@ namespace ZoneLauncher
             servers.DoubleClick += (s, e) => JoinSelected();
             servers.SelectedIndexChanged += (s, e) => Refresh_();
             joinIp.Click += (s, e) => JoinIp();
+            support.LinkClicked += (s, e) =>
+            {
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(DonateUrl) { UseShellExecute = true }); }
+                catch (Exception ex) { Log("Could not open the browser: " + ex.Message + " (" + DonateUrl + ")"); }
+            };
             play.Click += (s, e) => Launch(null);
             autoRefresh.Tick += async (s, e) => { if (ContainsFocus) await RefreshServers(); };
             Shown += async (s, e) =>
