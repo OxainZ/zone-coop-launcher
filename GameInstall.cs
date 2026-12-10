@@ -92,23 +92,33 @@ namespace ZoneLauncher
                 // Only the host talks to the model; a joining game must never run it.
                 ["xrr_ai_npc"] = host && aiNpcs ? "on" : "off",
             };
-            // Once per game folder, so players can change them afterwards: Enhanced Shaders' neutral colour
-            // grading (the engine's 0,0,0 makes ES crush mid-tones to near black), full-resolution textures
-            // (Anomaly's default drops the top two mip levels) and 16x anisotropic filtering.
-            bool firstLook = !File.Exists(LookMarker);
+            // Once per look version and game folder, so players can change them afterwards.
+            // v1: full-resolution textures (Anomaly's default drops the top two mip levels), 16x anisotropic.
+            // v2: the overcast "dead Zone" look: colder, less saturated colour (Enhanced Shaders grading,
+            // 0.5 is neutral and lower crushes that channel, so red slightly down, blue slightly up), grass
+            // denser and farther out (lower density value = more grass), the farthest tree/object LOD and
+            // grass shadows.
+            bool firstLook = !File.Exists(LookMarker) || File.ReadAllText(LookMarker).Trim() != LookVersion;
             if (firstLook)
             {
-                values["r__color_grading"] = "(0.500000, 0.500000, 0.500000)";
+                values["r__color_grading"] = "(0.470000, 0.500000, 0.540000)";
+                values["r__saturation"] = "0.8";
                 values["texture_lod"] = "0";
                 values["r__tf_aniso"] = "16";
+                values["r__detail_radius"] = "150";
+                values["r__detail_density"] = "0.4";
+                values["r__geometry_lod"] = "1.5";
+                values["r__enable_grass_shadow"] = "on";
             }
             // user.ltx is in the system ANSI code page; read and write it the same way.
             var lines = File.Exists(path) ? File.ReadAllLines(path, Encoding.Default).ToList() : new System.Collections.Generic.List<string>();
             lines.RemoveAll(l => values.Keys.Any(k => l.StartsWith(k + " ", StringComparison.Ordinal)));
             lines.AddRange(values.Select(kv => kv.Key + " " + kv.Value));
             File.WriteAllLines(path, lines, Encoding.Default);
-            if (firstLook) File.WriteAllText(LookMarker, "1");
+            if (firstLook) File.WriteAllText(LookMarker, LookVersion);
         }
+
+        const string LookVersion = "2";
 
         public string LookMarker => Path.Combine(AppData, "zone_look_settings.txt");
 

@@ -15,7 +15,7 @@ namespace ZoneLauncher
     /// Applied once per game folder, so a player's own tuning afterwards is kept.</summary>
     internal static class ReShadeLook
     {
-        public const string Version = "1";
+        public const string Version = "2";
         public const string PresetName = "ZoneCoopLook.ini";
 
         // (url, file name) - all go into bin\reshade-shaders\Shaders.
@@ -29,6 +29,7 @@ namespace ZoneLauncher
 
         // Tuned for Anomaly + Enhanced Shaders + Screen Space Shaders: BloomingHDR near neutral (ES already
         // tonemaps, SSS already blooms), CAS last to undo TAA softness without halos.
+        // v2: stronger CAS (0.8, contrast 0.3) for the crisp foliage and concrete of the overcast look.
         const string Preset =
 @"Techniques=Blooming_HDR@BloomingHDR.fx,ContrastAdaptiveSharpen@CAS.fx
 TechniqueSorting=Blooming_HDR@BloomingHDR.fx,ContrastAdaptiveSharpen@CAS.fx
@@ -58,8 +59,8 @@ Tonemappers=0
 WP=1.000000
 
 [CAS.fx]
-Contrast=0.000000
-Sharpening=0.500000
+Contrast=0.300000
+Sharpening=0.800000
 ";
 
         static string Marker(GameInstall game) => Path.Combine(game.AppData, "zone_reshade_look.txt");
